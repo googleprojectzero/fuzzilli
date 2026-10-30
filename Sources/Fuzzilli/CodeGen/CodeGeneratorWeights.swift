@@ -398,6 +398,7 @@ public let codeGeneratorWeights = [
     "WasmSimdStoreLaneGenerator":               5,
     "WasmSimdLoadLaneGenerator":                5,
     "WasmSimdLoadGenerator":                    5,
+    "WasmSimdRevecGenerator":                   5,
 
     "WasmSelectGenerator":                      10,
 

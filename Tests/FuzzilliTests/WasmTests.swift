@@ -8991,4 +8991,90 @@ struct WasmWideArithmeticsTests {
                 "0,1229782324184420625\n2,-1393754610405378767\n-693779765864729976,-1\n-693779765864729976,2271560480\n"
         )
     }
+
+    @Test func testWasmSimdRevecGeneratorAndProducesMetadata() throws {
+        let liveTestConfig = Configuration(logLevel: .error, enableInspection: true)
+        let fuzzer = makeMockFuzzer(config: liveTestConfig, environment: JavaScriptEnvironment())
+
+        let expectedProducers = [
+            "WasmSimd128IntegerTernaryOpGenerator",
+            "WasmSimd128FloatTernaryOpGenerator",
+            "WasmSimdSplatGenerator",
+            "WasmSimdReplaceLaneGenerator",
+            "WasmSimdShuffleGenerator",
+            "WasmSimdRevecGenerator",
+        ]
+        for name in expectedProducers {
+            let gen = try #require(fuzzer.codeGenerators.first { $0.name == name })
+            #expect(gen.produces.contains(where: { $0.type == .wasmSimd128 }))
+        }
+
+        let revecGen = try #require(
+            fuzzer.codeGenerators.first { $0.name == "WasmSimdRevecGenerator" })
+
+        let jsProg = fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            for config in [
+                (minPages: 0, isMemory64: false), (minPages: 2, isMemory64: false),
+                (minPages: 2, isMemory64: true),
+            ] {
+                let fnCount = config.minPages == 0 ? 4 : 12
+                let module = b.buildWasmModule { wasmModule in
+                    _ = wasmModule.addMemory(
+                        minPages: config.minPages, maxPages: 4, isMemory64: config.isMemory64)
+                    for _ in 0..<fnCount {
+                        if config.minPages == 0 {
+                            wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                                let generated = b.complete(generator: revecGen, withBudget: 10)
+                                #expect(generated > 0)
+                                let simdVar = b.randomVariable(ofType: .wasmSimd128)
+                                #expect(simdVar != nil)
+                                return [
+                                    function.wasmSimdExtractLane(
+                                        kind: .I32x4, simdVar!, 0)
+                                ]
+                            }
+                        } else {
+                            wasmModule.addWasmFunction(with: [] => []) { _, _, _ in
+                                let generated = b.complete(generator: revecGen, withBudget: 10)
+                                #expect(generated > 0)
+                                #expect(b.randomVariable(ofType: .wasmSimd128) != nil)
+                                return []
+                            }
+                        }
+                    }
+                }
+                let exports = module.loadExports()
+                for fnIdx in 0..<fnCount {
+                    b.callMethod(module.getExportedMethod(at: fnIdx), on: exports)
+                }
+            }
+            let prog = b.finalize()
+            prog.checkOrDie(onFailure: "Program from WasmSimdRevecGenerator must be valid")
+            return fuzzer.lifter.lift(prog)
+        }
+
+        #if arch(x86_64)
+            if let d8Runner = JavaScriptExecutor(
+                type: .user,
+                withArguments: ["--wasm-revectorize", "--trace-wasm-revectorize", "--no-liftoff"])
+            {
+                let outcome = try d8Runner.executeScript(jsProg)
+                #expect(
+                    outcome.isSuccess,
+                    "Execution failed for program:\n\(jsProg)\nstderr:\n\(outcome.error)")
+                #expect(
+                    outcome.output.contains("Decided to vectorize"),
+                    "Expected Turboshaft WasmRevecReducer to vectorize at least one function:\n\(outcome.output)"
+                )
+                return
+            }
+        #endif
+        if let runner = JavaScriptExecutor() {
+            let outcome = try runner.executeScript(jsProg)
+            #expect(
+                outcome.isSuccess,
+                "Execution failed for program:\n\(jsProg)\nstderr:\n\(outcome.error)")
+        }
+    }
 }

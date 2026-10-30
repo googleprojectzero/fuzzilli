@@ -2419,7 +2419,8 @@ final class WasmSimdSplat: WasmOperation {
 
     init(_ kind: Kind) {
         self.kind = kind
-        super.init(numInputs: 1, numOutputs: 1, attributes: [], requiredContext: [.wasmFunction])
+        super.init(
+            numInputs: 1, numOutputs: 1, attributes: [.isMutable], requiredContext: [.wasmFunction])
     }
 }
 

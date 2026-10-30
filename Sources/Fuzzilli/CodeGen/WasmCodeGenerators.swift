@@ -2818,7 +2818,8 @@ public let WasmCodeGenerators: [CodeGenerator] = [
 
     CodeGenerator(
         "WasmSimd128IntegerTernaryOpGenerator", inContext: .single(.wasmFunction),
-        inputs: .required(.wasmSimd128, .wasmSimd128, .wasmSimd128)
+        inputs: .required(.wasmSimd128, .wasmSimd128, .wasmSimd128),
+        produces: [.wasmSimd128]
     ) { b, left, mid, right in
         let shape = chooseUniform(from: WasmSimd128Shape.allCases.filter { !$0.isFloat() })
         let ternaryOpKind = chooseUniform(
@@ -2862,7 +2863,8 @@ public let WasmCodeGenerators: [CodeGenerator] = [
 
     CodeGenerator(
         "WasmSimd128FloatTernaryOpGenerator", inContext: .single(.wasmFunction),
-        inputs: .required(.wasmSimd128, .wasmSimd128, .wasmSimd128)
+        inputs: .required(.wasmSimd128, .wasmSimd128, .wasmSimd128),
+        produces: [.wasmSimd128]
     ) { b, left, mid, right in
         let shape = chooseUniform(from: WasmSimd128Shape.allCases.filter { $0.isFloat() })
         let ternaryOpKind = chooseUniform(
@@ -2885,7 +2887,10 @@ public let WasmCodeGenerators: [CodeGenerator] = [
         function.wasmSimd128Compare(lhs, rhs, shape, compareOpKind)
     },
 
-    CodeGenerator("WasmSimdSplatGenerator", inContext: .single(.wasmFunction)) { b in
+    CodeGenerator(
+        "WasmSimdSplatGenerator", inContext: .single(.wasmFunction),
+        produces: [.wasmSimd128]
+    ) { b in
         let function = b.currentWasmModule.currentWasmFunction
         let kind = chooseUniform(from: WasmSimdSplat.Kind.allCases)
         function.wasmSimdSplat(
@@ -2904,7 +2909,7 @@ public let WasmCodeGenerators: [CodeGenerator] = [
 
     CodeGenerator(
         "WasmSimdReplaceLaneGenerator", inContext: .single(.wasmFunction),
-        inputs: .required(.wasmSimd128)
+        inputs: .required(.wasmSimd128), produces: [.wasmSimd128]
     ) { b, input in
         let function = b.currentWasmModule.currentWasmFunction
         let kind = chooseUniform(from: WasmSimdReplaceLane.Kind.allCases)
@@ -2960,6 +2965,159 @@ public let WasmCodeGenerators: [CodeGenerator] = [
         function.wasmSimdLoad(
             kind: kind, memory: memory, dynamicOffset: dynamicOffset,
             staticOffset: staticOffset)
+    },
+
+    CodeGenerator(
+        "WasmSimdRevecGenerator", inContext: .single(.wasmFunction),
+        inputs: .required(.object(ofGroup: "WasmMemory")),
+        produces: [.wasmSimd128]
+    ) { b, memory in
+        let function = b.currentWasmModule.currentWasmFunction
+        let memType = b.type(of: memory).wasmMemoryType!
+        let memSize = Int64(memType.limits.min) * Int64(WasmConstants.specWasmMemPageSize)
+        let canUseMemory = memSize >= 64
+
+        // V8's StoreLoadInfo requires a shared dynamic index across paired loads/stores and
+        // staticOffset >= 16 so Simd128LoadTransformOp always emits Word64Add.
+        let dynamicVal = canUseMemory ? b.randomNonNegativeIndex(upTo: memSize - 64) : 0
+        let sharedIndex = canUseMemory ? function.memoryArgument(dynamicVal, memType) : nil
+        let maxBaseOffset = canUseMemory ? memSize - dynamicVal - 48 : 0
+
+        func randomBaseOffset() -> UInt64 {
+            return UInt64(b.randomNonNegativeIndex(upTo: maxBaseOffset)) + 16
+        }
+
+        // Emit lane 0 leaf and prepare its lane 1 counterpart.
+        let l0: Variable
+        let emitLane1Leaf: () -> Variable
+        if canUseMemory, let index = sharedIndex, probability(0.7) {
+            let kind = chooseUniform(from: WasmSimdLoad.Kind.allCases)
+            let offset = randomBaseOffset()
+            let stride: UInt64 =
+                switch kind {
+                case .LoadS128: 16
+                case .Load8x8S, .Load8x8U, .Load16x4S, .Load16x4U, .Load32x2S, .Load32x2U: 8
+                case .Load8Splat, .Load16Splat, .Load32Splat, .Load64Splat, .Load32Zero,
+                    .Load64Zero:
+                    0
+                }
+            l0 = function.wasmSimdLoad(
+                kind: kind, memory: memory, dynamicOffset: index, staticOffset: offset)
+            emitLane1Leaf = {
+                function.wasmSimdLoad(
+                    kind: kind, memory: memory, dynamicOffset: index,
+                    staticOffset: offset + stride)
+            }
+        } else {
+            let bytes0 = (0..<16).map { _ in UInt8.random(in: UInt8.min...UInt8.max) }
+            var bytes1 = (0..<16).map { _ in UInt8.random(in: UInt8.min...UInt8.max) }
+            if bytes0 == bytes1 {
+                bytes1[0] = bytes0[0] &+ 1
+            }
+            l0 = function.constSimd128(value: bytes0)
+            emitLane1Leaf = { function.constSimd128(value: bytes1) }
+        }
+
+        // Delegate 1-2 SIMD operations to existing SIMD generators and record the emitted ops.
+        let simdGeneratorNames = [
+            "WasmSimd128IntegerUnOpGenerator",
+            "WasmSimd128IntegerBinOpGenerator",
+            "WasmSimd128IntegerTernaryOpGenerator",
+            "WasmSimd128FloatUnOpGenerator",
+            "WasmSimd128FloatBinOpGenerator",
+            "WasmSimd128FloatTernaryOpGenerator",
+            "WasmSimd128CompareGenerator",
+            "WasmSimdReplaceLaneGenerator",
+            "WasmSimdShuffleGenerator",
+        ]
+        var lane0Instructions = [Instruction]()
+        for _ in 0..<Int.random(in: 1...2) {
+            let name = chooseUniform(from: simdGeneratorNames)
+            if let gen = b.fuzzer.codeGenerators.first(where: { $0.name == name }),
+                b.complete(generator: gen, withBudget: 0) > 0
+            {
+                let instr = b.lastInstruction()
+                if instr.hasOneOutput && b.type(of: instr.output) == .wasmSimd128 {
+                    lane0Instructions.append(instr)
+                }
+            }
+        }
+        if lane0Instructions.isEmpty {
+            _ = function.wasmSimd128IntegerBinOp(l0, l0, .i32x4, .add)
+            lane0Instructions.append(b.lastInstruction())
+        }
+
+        // Fold any unconsumed lane 0 SIMD outputs so the whole slice forms a single connected DAG.
+        let consumed = Set(lane0Instructions.flatMap { $0.inputs })
+        var unconsumed = ([l0] + lane0Instructions.map { $0.output }).filter {
+            !consumed.contains($0)
+        }
+        while unconsumed.count > 1 {
+            let rhs = unconsumed.removeLast()
+            let lhs = unconsumed.removeLast()
+            let folded = function.wasmSimd128IntegerBinOp(lhs, rhs, .i32x4, .add)
+            lane0Instructions.append(b.lastInstruction())
+            unconsumed.append(folded)
+        }
+        let root0 = unconsumed[0]
+
+        // Clone the lane 0 instruction slice for lane 1.
+        let l1 = emitLane1Leaf()
+        var twin = VariableMap<Variable>()
+        twin[l0] = l1
+        for instr in lane0Instructions {
+            var twinOp = instr.op
+            var twinInputs = instr.inputs.map { twin[$0] ?? $0 }
+            if let op = instr.op as? WasmSimd128IntegerUnOp,
+                op.unOpKind == .extend_low_s || op.unOpKind == .extend_low_u
+            {
+                twinOp = WasmSimd128IntegerUnOp(
+                    shape: op.shape,
+                    unOpKind: op.unOpKind == .extend_low_s ? .extend_high_s : .extend_high_u)
+                twinInputs = Array(instr.inputs)
+            } else if let op = instr.op as? WasmSimd128IntegerBinOp,
+                op.binOpKind == .extmul_low_s || op.binOpKind == .extmul_low_u
+            {
+                twinOp = WasmSimd128IntegerBinOp(
+                    shape: op.shape,
+                    binOpKind: op.binOpKind == .extmul_low_s ? .extmul_high_s : .extmul_high_u)
+                twinInputs = Array(instr.inputs)
+            }
+            let twinInstr = b.emit(twinOp, withInputs: twinInputs)
+            twin[instr.output] = twinInstr.output
+        }
+        let root1 = twin[root0]!
+
+        // Terminate with either a paired S128StoreMem seed (forward or reversed order)
+        // or a horizontal REDUCE_SEED_KIND binary operation.
+        if canUseMemory, let index = sharedIndex, probability(0.75) {
+            let storeOffset = randomBaseOffset()
+            let (firstVal, firstOff, secondVal, secondOff) =
+                Bool.random()
+                ? (root0, storeOffset, root1, storeOffset + 16)
+                : (root1, storeOffset + 16, root0, storeOffset)
+            function.wasmMemoryStore(
+                memory: memory, dynamicOffset: index, value: firstVal,
+                storeType: .S128StoreMem, staticOffset: firstOff)
+            function.wasmMemoryStore(
+                memory: memory, dynamicOffset: index, value: secondVal,
+                storeType: .S128StoreMem, staticOffset: secondOff)
+        } else {
+            let reduceSeeds: [(WasmSimd128Shape, WasmSimd128IntegerBinOpKind)] = [
+                (.i64x2, .add), (.i32x4, .add), (.i8x16, .add),
+                (.i16x8, .add_sat_s), (.i16x8, .add_sat_u),
+                (.i8x16, .add_sat_s), (.i8x16, .add_sat_u),
+                (.i16x8, .narrow_s), (.i16x8, .narrow_u),
+                (.i8x16, .narrow_s), (.i8x16, .narrow_u),
+            ]
+            let (shape, binOpKind) = chooseUniform(from: reduceSeeds)
+            let reduced = function.wasmSimd128IntegerBinOp(root0, root1, shape, binOpKind)
+            if canUseMemory, let index = sharedIndex {
+                function.wasmMemoryStore(
+                    memory: memory, dynamicOffset: index, value: reduced,
+                    storeType: .S128StoreMem, staticOffset: randomBaseOffset())
+            }
+        }
     },
 
     // TODO: Add three generators for JSPI
