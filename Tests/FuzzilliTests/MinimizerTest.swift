@@ -4861,4 +4861,296 @@ struct MinimizerTests {
         }
     }
 
+    @Test func testWasmFunctionAndTypeGroupBatchReduction() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var blockReducerExecs = 0
+            var countingBlockReducer = false
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if countingBlockReducer && purpose == .minimization {
+                    blockReducerExecs += 1
+                }
+            }
+
+            let b = fuzzer.makeBuilder()
+
+            // 1. Build 8 unused Wasm type groups (including forward references).
+            for i in 0..<8 {
+                b.wasmDefineTypeGroup {
+                    if i % 2 == 0 {
+                        let fwd = b.wasmDefineForwardOrSelfReference()
+                        let arr = b.wasmDefineArrayType(
+                            elementType: .anyIndexRef, mutability: true, indexType: fwd)
+                        let str = b.wasmDefineStructType(
+                            fields: [.init(type: .wasmi32, mutability: true)])
+                        b.wasmResolveForwardReference(fwd, to: str)
+                        return [str, arr]
+                    } else {
+                        return [b.wasmDefineArrayType(elementType: .wasmi32, mutability: true)]
+                    }
+                }
+            }
+
+            // 2. Build an entire unused Wasm module with multiple functions.
+            b.buildWasmModule { wasmModule in
+                for i in 0..<4 {
+                    wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                        return [function.consti32(Int32(i))]
+                    }
+                }
+            }
+
+            // 3. Build a required Wasm module with 24 unused functions (including a call chain)
+            // and 1 required function in the middle.
+            let module = b.buildWasmModule { wasmModule in
+                var prevFunc: Variable? = nil
+                for i in 0..<12 {
+                    let callee = prevFunc
+                    prevFunc = wasmModule.addWasmFunction(with: [] => [.wasmi32]) {
+                        function, _, _ in
+                        let c = function.consti32(Int32(i + 1))
+                        if let callee {
+                            let callRes = function.wasmCallDirect(
+                                function: callee, functionArgs: [])[0]
+                            return [function.wasmi32BinOp(c, callRes, binOpKind: .Add)]
+                        }
+                        return [c]
+                    }
+                }
+
+                wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                    evaluator.nextInstructionIsImportant(in: b)
+                    let importantVal = function.consti32(1337)
+                    return [importantVal]
+                }
+
+                for i in 0..<12 {
+                    wasmModule.addWasmFunction(with: [] => [.wasmi64]) { function, _, _ in
+                        let a = function.consti64(Int64(i))
+                        let bVal = function.consti64(100)
+                        return [function.wasmi64BinOp(a, bVal, binOpKind: .Add)]
+                    }
+                }
+            }
+
+            evaluator.nextInstructionIsImportant(in: b)
+            let exports = module.loadExports()
+            evaluator.nextInstructionIsImportant(in: b)
+            // The mock evaluator only tracks the instructions marked as important, so it doesn't
+            // matter that export 0 refers to a function that gets removed.
+            b.callMethod(module.getExportedMethod(at: 0), on: exports)
+
+            let originalProgram = b.finalize()
+            evaluator.setOriginalProgram(originalProgram)
+
+            // Build expected program after GenericInstructionReducer + BlockReducer.
+            let expectedModule = b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                    return [function.consti32(1337)]
+                }
+            }
+            let expectedExports = expectedModule.loadExports()
+            b.callMethod(expectedModule.getExportedMethod(at: 0), on: expectedExports)
+            let expectedProgram = b.finalize()
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: originalProgram.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            GenericInstructionReducer().reduce(with: helper)
+
+            countingBlockReducer = true
+            BlockReducer().reduce(with: helper)
+            countingBlockReducer = false
+            helper.removeNops()
+
+            let actualProgram = Program(with: helper.code)
+            #expect(expectedProgram == actualProgram)
+            // 39 Wasm block groups (8 type groups, 1 unused module with 4 functions, and 1
+            // required module with 25 functions) reduced to 1 module + 1 function in 9
+            // BlockReducer executions via ddmin.
+            #expect(blockReducerExecs == 9)
+        }
+    }
+
+    @Test func testWasmInnerBlockBatchReductionAndUnwrapping() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var blockReducerExecs = 0
+            var countingBlockReducer = false
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if countingBlockReducer && purpose == .minimization {
+                    blockReducerExecs += 1
+                }
+            }
+
+            let b = fuzzer.makeBuilder()
+            let module = b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [.wasmi32] => [.wasmi32]) {
+                    function, _, args in
+                    // 8 unused Wasm blocks before the required block (including blocks with
+                    // results and nested blocks).
+                    for i in 0..<8 {
+                        _ = function.wasmBuildBlockWithResults(
+                            with: [] => [.wasmi32], args: []
+                        ) { _, _ in
+                            _ = function.wasmBuildLoop(with: [] => [], args: []) { _, _ in
+                                return []
+                            }
+                            return [function.consti32(Int32(i))]
+                        }
+                    }
+
+                    // A block whose result is returned (so whole-block batch removal skips it via
+                    // def-use checks) and whose body computation is required, exercising the
+                    // unwrap/shortcut path in reduceGenericWasmBlockGroup.
+                    let results = function.wasmBuildBlockWithResults(
+                        with: [.wasmi32] => [.wasmi32], args: [args[0]]
+                    ) { _, blockArgs in
+                        evaluator.nextInstructionIsImportant(in: b)
+                        let c = function.consti32(42)
+                        evaluator.nextInstructionIsImportant(in: b)
+                        return [function.wasmi32BinOp(blockArgs[0], c, binOpKind: .Add)]
+                    }
+
+                    // 8 more unused Wasm blocks/loops/ifs after the required block.
+                    for i in 0..<8 {
+                        function.wasmBuildIfElse(
+                            args[0], signature: [] => []
+                        ) { _, _ in
+                            _ = function.wasmBuildBlockWithResults(
+                                with: [] => [.wasmi32], args: []
+                            ) { _, _ in
+                                return [function.consti32(Int32(i + 100))]
+                            }
+                        } elseBody: { _, _ in
+                        }
+                    }
+
+                    return results
+                }
+            }
+
+            evaluator.nextInstructionIsImportant(in: b)
+            let exports = module.loadExports()
+            evaluator.nextInstructionIsImportant(in: b)
+            b.callMethod(module.getExportedMethod(at: 0), on: exports)
+
+            let originalProgram = b.finalize()
+            evaluator.setOriginalProgram(originalProgram)
+
+            let expectedModule = b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [.wasmi32] => [.wasmi32]) {
+                    function, _, args in
+                    let c = function.consti32(42)
+                    return [function.wasmi32BinOp(args[0], c, binOpKind: .Add)]
+                }
+            }
+            let expectedExports = expectedModule.loadExports()
+            b.callMethod(expectedModule.getExportedMethod(at: 0), on: expectedExports)
+            let expectedProgram = b.finalize()
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: originalProgram.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            GenericInstructionReducer().reduce(with: helper)
+
+            countingBlockReducer = true
+            BlockReducer().reduce(with: helper)
+            countingBlockReducer = false
+
+            // All 16 unused outer Wasm blocks, 16 nested blocks, and all 32 of their ad-hoc
+            // signatures were batch-removed by BlockReducer, and the 1 required block was
+            // unwrapped (leaving only its 1 ad-hoc signature for GenericInstructionReducer).
+            #expect(helper.code.filter { $0.op is WasmDefineAdHocSignatureType }.count == 1)
+            #expect(blockReducerExecs == 5)
+
+            GenericInstructionReducer().reduce(with: helper)
+            helper.removeNops()
+
+            let actualProgram = Program(with: helper.code)
+            #expect(expectedProgram == actualProgram)
+        }
+    }
+
+    @Test func testWasmBlockSignatureFoldingAndVoidShortcutGuard() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var blockReducerExecs = 0
+            var countingBlockReducer = false
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if countingBlockReducer && purpose == .minimization {
+                    blockReducerExecs += 1
+                }
+            }
+
+            let b = fuzzer.makeBuilder()
+            let module = b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [] => []) { function, _, _ in
+                    // 1. Unused block separated from its ad-hoc signature by a dead instruction
+                    //    (nopped by GenericInstructionReducer): `candidateRange` must skip the
+                    //    intermediate Nop and fold `sigWithNopGap`.
+                    let sigWithNopGap = b.wasmDefineAdHocSignatureType(
+                        signature: [] => [.wasmi32])
+                    _ = function.consti32(999)
+                    _ = function.wasmBuildBlockWithResults(with: sigWithNopGap, args: []) { _, _ in
+                        return [function.consti32(1)]
+                    }
+
+                    // 2. Signature shared between an unused block and a required `[] => []` block:
+                    //    `candidateRange` must NOT fold `sharedSig` into the unused block, and
+                    //    `reduceGenericWasmBlockGroup` must early-return on the surviving `[] => []`
+                    //    block instead of running a duplicate shortcut rewrite.
+                    let sharedSig = b.wasmDefineAdHocSignatureType(signature: [] => [])
+                    _ = function.wasmBuildBlockWithResults(with: sharedSig, args: []) { _, _ in
+                        return []
+                    }
+                    evaluator.nextInstructionIsImportant(in: b)
+                    _ = function.wasmBuildBlockWithResults(with: sharedSig, args: []) { _, _ in
+                        return []
+                    }
+                    return []
+                }
+            }
+
+            evaluator.nextInstructionIsImportant(in: b)
+            _ = module.loadExports()
+
+            let originalProgram = b.finalize()
+            evaluator.setOriginalProgram(originalProgram)
+
+            let expectedModule = b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [] => []) { function, _, _ in
+                    let sharedSig = b.wasmDefineAdHocSignatureType(signature: [] => [])
+                    _ = function.wasmBuildBlockWithResults(with: sharedSig, args: []) { _, _ in
+                        return []
+                    }
+                    return []
+                }
+            }
+            _ = expectedModule.loadExports()
+            let expectedProgram = b.finalize()
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: originalProgram.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            GenericInstructionReducer().reduce(with: helper)
+
+            countingBlockReducer = true
+            BlockReducer().reduce(with: helper)
+            countingBlockReducer = false
+            helper.removeNops()
+
+            let actualProgram = Program(with: helper.code)
+            #expect(expectedProgram == actualProgram)
+            // 4 batch executions + 2 per-block executions (1 on the function, 1 on the surviving
+            // `[] => []` block; the shortcut guard saves a 7th duplicate rewrite execution).
+            #expect(blockReducerExecs == 6)
+        }
+    }
 }

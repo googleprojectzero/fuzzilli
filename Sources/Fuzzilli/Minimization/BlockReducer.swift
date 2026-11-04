@@ -89,9 +89,14 @@ struct BlockReducer: Reducer {
             case .beginCodeString:
                 reduceCodeString(group, with: helper)
 
-            case .beginBlockStatement,
-                .beginWasmFunction,
+            case .beginWasmFunction,
                 .beginWasmModule,
+                .wasmBeginTypeGroup:
+                // The instructions in the body of a Wasm function, module, or type group aren't
+                // valid in the surrounding context, so either remove the entire group or nothing.
+                helper.tryNopping(group.instructionIndices)
+
+            case .beginBlockStatement,
                 .beginBundleScript,
                 .beginBundleModule,
                 .beginPendingBundleModule,
@@ -116,10 +121,6 @@ struct BlockReducer: Reducer {
                     return
                 }
 
-            case .wasmBeginTypeGroup:
-                // Try to remove the full type group if it is unused.
-                reduceGenericBlockGroup(group, with: helper)
-
             default:
                 fatalError("Unknown block group: \(helper.code[group.head].op.name)")
             }
@@ -133,12 +134,9 @@ struct BlockReducer: Reducer {
         var groupByTail = [Int: BlockGroup]()
         for group in helper.code.findAllBlockGroups() {
             switch helper.code[group.head].op.opcode {
-            // Switch cases are handled by `reduceBeginSwitch`, bundle scripts/modules are left to
-            // the per-block loop, and Wasm block groups are deferred to a follow-up CL.
+            // Switch cases are handled by `reduceBeginSwitch`, and bundle scripts/modules are left
+            // to the per-block loop.
             case .beginSwitchCase, .beginSwitchDefaultCase,
-                .beginWasmFunction, .beginWasmModule, .wasmBeginTypeGroup,
-                .wasmBeginBlock, .wasmBeginLoop, .wasmBeginIf,
-                .wasmBeginTry, .wasmBeginTryTable, .wasmBeginTryDelegate,
                 .beginBundleScript, .beginBundleModule,
                 .beginPendingBundleModule, .beginBundleModuleEntryPoint:
                 continue
@@ -169,6 +167,33 @@ struct BlockReducer: Reducer {
             }
         }
 
+        // Returns the instruction range for `group`, extended backwards to include any
+        // immediately preceding ad-hoc Wasm signature definitions used only by `group`'s block
+        // instructions so that removing a Wasm block or function also removes its signatures.
+        func candidateRange(for group: BlockGroup, minIdx: Int, useCount: [Int]) -> ClosedRange<Int>
+        {
+            var lowerBound = group.head
+            var prev = group.head - 1
+            while prev >= minIdx {
+                if helper.code[prev].isNop {
+                    prev -= 1
+                    continue
+                }
+                guard
+                    helper.code[prev].op is WasmDefineAdHocSignatureType
+                        || helper.code[prev].op is WasmDefineAdHocModuleSignatureType
+                else { break }
+                let sig = helper.code[prev].output
+                let usesInGroup = group.blockInstructionIndices.reduce(0) { count, blockIdx in
+                    count + helper.code[blockIdx].inputs.count(where: { $0 == sig })
+                }
+                guard usesInGroup > 0 && useCount[sig.number] == usesInGroup else { break }
+                lowerBound = prev
+                prev -= 1
+            }
+            return lowerBound...group.tail
+        }
+
         // Scans backwards from `startIdx` down to `minIdx`, grouping unused block groups into
         // batches of up to `currentChunkSize` groups and removing them with `ddmin`. If an outer
         // block group cannot be removed as a whole, `reduceRange` recurses into its body
@@ -179,47 +204,52 @@ struct BlockReducer: Reducer {
             var currentChunkSize = 4
             var cursor = startIdx
             while cursor >= minIdx {
-                var candidates = [BlockGroup]()
+                var candidates = [(group: BlockGroup, range: ClosedRange<Int>)]()
                 var idx = cursor
                 while idx >= minIdx && candidates.count < currentChunkSize {
                     if !helper.code[idx].isNop, let group = groupByTail[idx] {
                         assert(group.head >= minIdx)
-                        let range = group.head...group.tail
+                        let range = candidateRange(
+                            for: group, minIdx: minIdx, useCount: ddmin.useCount)
                         if !range.contains(where: { isKeptZeroUseSimple($0) }),
                             ddmin.trySelectCandidate(range)
                         {
-                            candidates.append(group)
+                            candidates.append((group, range))
                             idx = range.lowerBound - 1
                             continue
                         }
                     }
                     idx -= 1
                 }
-                guard let lastGroup = candidates.last else { break }
+                guard let lastCandidate = candidates.last else { break }
 
                 ddmin.reduceBatch(
                     candidates,
-                    rangeOf: { $0.head...$0.tail },
+                    rangeOf: \.range,
                     onBatchSuccess: { nopped in
                         currentChunkSize = min(DefUseClosedReducer.maxChunkSize, nopped.count * 2)
                     },
-                    onSingleFailure: { ddmin, group in
+                    onSingleFailure: { ddmin, candidate in
                         currentChunkSize = 1
                         // If removing an outer block group failed, recursively batch-reduce
                         // any inner block groups inside it.
-                        if hasInnerBlockGroups(group) {
+                        if hasInnerBlockGroups(candidate.group) {
                             reduceRange(
-                                from: group.tail - 1, downTo: group.head + 1, ddmin: &ddmin)
+                                from: candidate.group.tail - 1,
+                                downTo: candidate.group.head + 1,
+                                ddmin: &ddmin)
                         }
-                        helper.markNopFailed(group.instructionIndices)
+                        helper.markNopFailed(Array(candidate.range))
                     },
-                    onCandidateDropped: { ddmin, group in
-                        if hasInnerBlockGroups(group) {
+                    onCandidateDropped: { ddmin, candidate in
+                        if hasInnerBlockGroups(candidate.group) {
                             reduceRange(
-                                from: group.tail - 1, downTo: group.head + 1, ddmin: &ddmin)
+                                from: candidate.group.tail - 1,
+                                downTo: candidate.group.head + 1,
+                                ddmin: &ddmin)
                         }
                     })
-                cursor = lastGroup.head - 1
+                cursor = lastCandidate.range.lowerBound - 1
             }
         }
 
@@ -453,6 +483,9 @@ struct BlockReducer: Reducer {
         varReplacements.merge(
             zip(endInstr.outputs, endInstrInputs.map { varReplacements[$0] ?? $0 }),
             uniquingKeysWith: { _, _ in fatalError("duplicate variables") })
+        // Without parameters and results there is nothing to shortcut, and
+        // `tryNopping(group.blockInstructionIndices)` above already tested removing the delimiters.
+        guard !varReplacements.isEmpty else { return false }
         var newCode = Code(isBundle: helper.code.isBundle)
         for (i, instr) in helper.code.enumerated() {
             if i == group.head || i == group.tail {
