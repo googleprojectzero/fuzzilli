@@ -91,6 +91,7 @@ public class Minimizer: ComponentBase {
         var reducersSinceLastChange = 0
         fixpoint: while true {
             // Notes on reducer scheduling:
+            //  - BlockReducer's batch pre-pass assumes GenericInstructionReducer ran immediately before it (it heuristically treats surviving simple instructions with no outputs or 0 uses as required).
             //  - The ReplaceReducer should run before the InliningReducer as it changes "special" functions into plain functions, which the inlining reducer inlines.
             //  - The ReassignmentReducer should run right after the InliningReducer as inlining produces new Reassign instructions.
             //  - The VariadicInputReducer should run after the InliningReducer as it may remove function call arguments, causing the parameters to be undefined after inlining.

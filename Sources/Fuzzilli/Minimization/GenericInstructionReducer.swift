@@ -15,12 +15,38 @@
 /// Removes simple instructions from a program if they are not required.
 struct GenericInstructionReducer: Reducer {
     func reduce(with helper: MinimizationHelper) {
-        for instr in helper.code.reversed() {
-            if !instr.isSimple || instr.isNop {
-                continue
-            }
+        guard !helper.code.isEmpty else { return }
 
-            helper.tryNopping([instr.index])
+        var ddmin = DefUseClosedReducer(helper: helper)
+        var currentChunkSize = 1
+
+        var cursor = helper.code.count - 1
+        while cursor >= 0 {
+            var batch = [Int]()
+            var idx = cursor
+            while idx >= 0 && batch.count < currentChunkSize {
+                let instr = helper.code[idx]
+                idx -= 1
+                guard instr.isSimple && !instr.isNop else { continue }
+                if ddmin.trySelectCandidate(instr.index...instr.index) {
+                    batch.append(instr.index)
+                }
+            }
+            guard let lastIdx = batch.last else { break }
+
+            // When a batch splits, callbacks run from back to front on each leaf sub-batch, so
+            // the final `currentChunkSize` update reflects the earliest (left-most) sub-batch.
+            ddmin.reduceBatch(
+                batch,
+                rangeOf: { $0...$0 },
+                onBatchSuccess: { nopped in
+                    let nextSize = nopped.count == 1 ? 4 : nopped.count * 2
+                    currentChunkSize = min(DefUseClosedReducer.maxChunkSize, nextSize)
+                },
+                onSingleFailure: { _, _ in
+                    currentChunkSize = 1
+                })
+            cursor = lastIdx - 1
         }
     }
 }

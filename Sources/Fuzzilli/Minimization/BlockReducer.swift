@@ -15,6 +15,8 @@
 /// Reducer to remove unecessary block groups.
 struct BlockReducer: Reducer {
     func reduce(with helper: MinimizationHelper) {
+        reduceBlockGroupsBatch(with: helper)
+
         /// Here we iterate over the blocks in the code while also changing the code (by removing blocks). This works
         /// since we are for the most part only nopping out block instructions, not moving them around. In the cases
         /// where code is moved, only code inside the processed block is moved, and the iteration order visits inner
@@ -122,6 +124,106 @@ struct BlockReducer: Reducer {
                 fatalError("Unknown block group: \(helper.code[group.head].op.name)")
             }
         }
+    }
+
+    /// Removes multiple unused block groups at once using delta debugging (`ddmin`), before the
+    /// per-block loop processes surviving blocks individually.
+    private func reduceBlockGroupsBatch(with helper: MinimizationHelper) {
+        // Index removable block groups by their closing instruction (`tail`) for the backward scan.
+        var groupByTail = [Int: BlockGroup]()
+        for group in helper.code.findAllBlockGroups() {
+            switch helper.code[group.head].op.opcode {
+            // Switch cases are handled by `reduceBeginSwitch`, bundle scripts/modules are left to
+            // the per-block loop, and Wasm block groups are deferred to a follow-up CL.
+            case .beginSwitchCase, .beginSwitchDefaultCase,
+                .beginWasmFunction, .beginWasmModule, .wasmBeginTypeGroup,
+                .wasmBeginBlock, .wasmBeginLoop, .wasmBeginIf,
+                .wasmBeginTry, .wasmBeginTryTable, .wasmBeginTryDelegate,
+                .beginBundleScript, .beginBundleModule,
+                .beginPendingBundleModule, .beginBundleModuleEntryPoint:
+                continue
+            default:
+                // Whole-group removal (`head...tail`) is valid for any standalone block group.
+                groupByTail[group.tail] = group
+            }
+        }
+        guard !groupByTail.isEmpty else { return }
+
+        var ddmin = DefUseClosedReducer(helper: helper)
+        let initialUseCount = ddmin.useCount
+
+        // Heuristic: GenericInstructionReducer runs right before BlockReducer, so any surviving
+        // simple instruction that already had no outputs (e.g. Return, SetProperty, LoopBreak) or
+        // 0 uses when BlockReducer started was likely kept because removing it broke the program.
+        // Skip batch-removing block groups containing such instructions (if removing the whole
+        // group is still valid, e.g. a loop with a LoopBreak, the per-block loop below catches it).
+        func isKeptZeroUseSimple(_ i: Int) -> Bool {
+            let instr = helper.code[i]
+            return !instr.isNop && instr.isSimple
+                && instr.allOutputs.allSatisfy { initialUseCount[$0.number] == 0 }
+        }
+
+        func hasInnerBlockGroups(_ group: BlockGroup) -> Bool {
+            ((group.head + 1)..<group.tail).contains {
+                !helper.code[$0].isNop && groupByTail[$0] != nil
+            }
+        }
+
+        // Scans backwards from `startIdx` down to `minIdx`, grouping unused block groups into
+        // batches of up to `currentChunkSize` groups and removing them with `ddmin`. If an outer
+        // block group cannot be removed as a whole, `reduceRange` recurses into its body
+        // (`group.head + 1 ... group.tail - 1`).
+        func reduceRange(
+            from startIdx: Int, downTo minIdx: Int, ddmin: inout DefUseClosedReducer
+        ) {
+            var currentChunkSize = 4
+            var cursor = startIdx
+            while cursor >= minIdx {
+                var candidates = [BlockGroup]()
+                var idx = cursor
+                while idx >= minIdx && candidates.count < currentChunkSize {
+                    if !helper.code[idx].isNop, let group = groupByTail[idx] {
+                        assert(group.head >= minIdx)
+                        let range = group.head...group.tail
+                        if !range.contains(where: { isKeptZeroUseSimple($0) }),
+                            ddmin.trySelectCandidate(range)
+                        {
+                            candidates.append(group)
+                            idx = range.lowerBound - 1
+                            continue
+                        }
+                    }
+                    idx -= 1
+                }
+                guard let lastGroup = candidates.last else { break }
+
+                ddmin.reduceBatch(
+                    candidates,
+                    rangeOf: { $0.head...$0.tail },
+                    onBatchSuccess: { nopped in
+                        currentChunkSize = min(DefUseClosedReducer.maxChunkSize, nopped.count * 2)
+                    },
+                    onSingleFailure: { ddmin, group in
+                        currentChunkSize = 1
+                        // If removing an outer block group failed, recursively batch-reduce
+                        // any inner block groups inside it.
+                        if hasInnerBlockGroups(group) {
+                            reduceRange(
+                                from: group.tail - 1, downTo: group.head + 1, ddmin: &ddmin)
+                        }
+                        helper.markNopFailed(group.instructionIndices)
+                    },
+                    onCandidateDropped: { ddmin, group in
+                        if hasInnerBlockGroups(group) {
+                            reduceRange(
+                                from: group.tail - 1, downTo: group.head + 1, ddmin: &ddmin)
+                        }
+                    })
+                cursor = lastGroup.head - 1
+            }
+        }
+
+        reduceRange(from: helper.code.count - 1, downTo: 0, ddmin: &ddmin)
     }
 
     private func reduceObjectLiteral(_ literal: Block, with helper: MinimizationHelper) {

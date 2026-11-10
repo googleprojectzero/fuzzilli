@@ -4445,4 +4445,420 @@ struct MinimizerTests {
             #expect(helper.totalReductions == 2)
         }
     }
+
+    @Test func testDefUseClosedReducerSingleRootChain() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var execs = 0
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if purpose == .minimization {
+                    execs += 1
+                }
+            }
+
+            // Single-root chain: `0` feeds `1` (where `1` is required). When `[1, 0]` fails,
+            // `reduceBatch` tests the root `[1]` first; once `[1]` fails, `0` is still used and
+            // must be dropped via `onCandidateDropped` without executing on the target.
+            let b = fuzzer.makeBuilder()
+            let v0 = b.loadInt(1)
+            evaluator.nextInstructionIsImportant(in: b)
+            b.unary(.Minus, v0)
+            let program = b.finalize()
+            evaluator.setOriginalProgram(program)
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: program.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            var ddmin = DefUseClosedReducer(helper: helper)
+
+            // `0` cannot be selected while its consumer `1` is still outside the batch.
+            let selected0Before1 = ddmin.trySelectCandidate(0...0)
+            let selected1 = ddmin.trySelectCandidate(1...1)
+            let selected0After1 = ddmin.trySelectCandidate(0...0)
+            #expect(!selected0Before1)
+            #expect(selected1)
+            #expect(selected0After1)
+
+            var succeeded = [[Int]]()
+            var failed = [Int]()
+            var dropped = [Int]()
+            execs = 0
+            ddmin.reduceBatch(
+                [1, 0],
+                rangeOf: { $0...$0 },
+                onBatchSuccess: { succeeded.append($0) },
+                onSingleFailure: { _, c in failed.append(c) },
+                onCandidateDropped: { _, c in dropped.append(c) })
+
+            #expect(execs == 2)
+            #expect(succeeded.isEmpty)
+            #expect(failed == [1])
+            #expect(dropped == [0])
+        }
+    }
+
+    @Test func testDefUseClosedReducerMultiRootSkipTest() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var execs = 0
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if purpose == .minimization {
+                    execs += 1
+                }
+            }
+
+            // Multi-root split + `skipWholeBatchTest`: `0` is required and `1` is removable. When
+            // `[1, 0]` fails and the later half `[1]` succeeds, the earlier half `[0]` is already
+            // known to fail, so `onSingleFailure(0)` runs without a 3rd execution.
+            let b = fuzzer.makeBuilder()
+            evaluator.nextInstructionIsImportant(in: b)
+            b.loadInt(1)
+            b.loadInt(2)
+            let program = b.finalize()
+            evaluator.setOriginalProgram(program)
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: program.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            var ddmin = DefUseClosedReducer(helper: helper)
+
+            let selected1 = ddmin.trySelectCandidate(1...1)
+            let selected0 = ddmin.trySelectCandidate(0...0)
+            #expect(selected1)
+            #expect(selected0)
+
+            var succeeded = [[Int]]()
+            var failed = [Int]()
+            var dropped = [Int]()
+            execs = 0
+            ddmin.reduceBatch(
+                [1, 0],
+                rangeOf: { $0...$0 },
+                onBatchSuccess: { succeeded.append($0) },
+                onSingleFailure: { _, c in failed.append(c) },
+                onCandidateDropped: { _, c in dropped.append(c) })
+
+            #expect(execs == 2)
+            #expect(succeeded == [[1]])
+            #expect(failed == [0])
+            #expect(dropped.isEmpty)
+        }
+    }
+
+    @Test func testDefUseClosedReducerMultiInstructionRollback() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let v0 = b.loadInt(1)  // 0
+            let v1 = b.loadInt(2)  // 1
+            b.unary(.Minus, v0)  // 2 (consumes v0)
+            let v2 = b.unary(.Minus, v1)  // 3 (external consumer of v1)
+            b.unary(.Minus, v2)  // 4 (external consumer of v2)
+            let program = b.finalize()
+            evaluator.setOriginalProgram(program)
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: program.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            var ddmin = DefUseClosedReducer(helper: helper)
+
+            // Rejecting `1...2` at index `1` (because `v1` is used at `3`) must roll back the
+            // `batchUseCount[v0]` increment from index `2`, so `0...0` remains unselectable.
+            let selected1To2 = ddmin.trySelectCandidate(1...2)
+            let selected0 = ddmin.trySelectCandidate(0...0)
+            #expect(!selected1To2)
+            #expect(!selected0)
+
+            // Rejecting `2...3` at its upper bound `3` (because `v2` is used at `4`) exercises the
+            // empty rollback range `(i + 1)..<(range.upperBound + 1)` without trapping.
+            let selected2To3 = ddmin.trySelectCandidate(2...3)
+            #expect(!selected2To3)
+        }
+    }
+
+    @Test func testDefUseClosedReducerGallopingAndReset() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var execs = 0
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if purpose == .minimization {
+                    execs += 1
+                }
+            }
+
+            // Galloping chunk sizes and fallback to 1 on failure across 9 instructions (0...8):
+            // - Batch 1 (size 1): `[8]` succeeds (1 exec) -> gallops 1 -> 4.
+            // - Batch 2 (size 4): `[7, 6, 5, 4]` fails (1 exec), removes `[7]` (1 exec) and `[6]`
+            //   (1 exec), fails on required `[5]` (1 exec) -> resets chunk size to 1 and drops its
+            //   input `[4]` without execution.
+            // - Batch 3 (size 1): `[3]` succeeds (1 exec) -> gallops 1 -> 4.
+            // - Batch 4 (size 4): `[2, 1, 0]` succeeds (1 exec).
+            let b = fuzzer.makeBuilder()
+            for i in 0..<4 {
+                b.loadInt(Int64(i))
+            }
+            let v4 = b.loadInt(100)
+            evaluator.nextInstructionIsImportant(in: b)
+            b.unary(.Minus, v4)
+            for i in 6..<9 {
+                b.loadInt(Int64(i))
+            }
+            let program = b.finalize()
+            evaluator.setOriginalProgram(program)
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: program.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            var ddmin = DefUseClosedReducer(helper: helper)
+            var currentChunkSize = 1
+            var batches = [[Int]]()
+            var dropped = [Int]()
+
+            execs = 0
+            var cursor = helper.code.count - 1
+            while cursor >= 0 {
+                var batch = [Int]()
+                var idx = cursor
+                while idx >= 0 && batch.count < currentChunkSize {
+                    if ddmin.trySelectCandidate(idx...idx) {
+                        batch.append(idx)
+                    }
+                    idx -= 1
+                }
+                guard let lastIdx = batch.last else { break }
+                batches.append(batch)
+                ddmin.reduceBatch(
+                    batch,
+                    rangeOf: { $0...$0 },
+                    onBatchSuccess: { nopped in
+                        let nextSize = nopped.count == 1 ? 4 : nopped.count * 2
+                        currentChunkSize = min(DefUseClosedReducer.maxChunkSize, nextSize)
+                    },
+                    onSingleFailure: { _, _ in
+                        currentChunkSize = 1
+                    },
+                    onCandidateDropped: { _, c in
+                        dropped.append(c)
+                    })
+                cursor = lastIdx - 1
+            }
+
+            #expect(batches == [[8], [7, 6, 5, 4], [3], [2, 1, 0]])
+            #expect(dropped == [4])
+            #expect(execs == 7)
+            helper.removeNops()
+            #expect(helper.code.count == 2)
+        }
+    }
+
+    @Test func testGenericInstructionBatchReduction() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var execs = 0
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if purpose == .minimization {
+                    execs += 1
+                }
+            }
+
+            let b = fuzzer.makeBuilder()
+            // 1. Build a linear chain of 31 dead instructions
+            var prev = b.loadInt(0)
+            for i in 1...15 {
+                let c = b.loadInt(Int64(i))
+                prev = b.binary(prev, c, with: .Add)
+            }
+            // 2. Build a required dependency chain in the middle
+            evaluator.nextInstructionIsImportant(in: b)
+            let reqA = b.loadInt(100)
+            let deadBetween = b.loadString("unused")
+            _ = b.unary(.LogicalNot, deadBetween)
+            evaluator.nextInstructionIsImportant(in: b)
+            b.binary(reqA, reqA, with: .Mul)
+            // 3. Build another 15 dead instructions after the required ones
+            var tail = b.loadInt(200)
+            for i in 1...7 {
+                let step = b.loadInt(Int64(i))
+                tail = b.binary(tail, step, with: .Sub)
+            }
+
+            let program = b.finalize()
+            evaluator.setOriginalProgram(program)
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: program.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            let reducer = GenericInstructionReducer()
+            execs = 0
+            reducer.reduce(with: helper)
+            helper.removeNops()
+
+            // Only the 2 required instructions should remain.
+            #expect(helper.code.count == 2)
+            // 50 instructions reduced to 2 in 9 executions via galloping ddmin.
+            #expect(execs == 9)
+        }
+    }
+
+    @Test func testBlockReducerBatchReduction() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            var blockReducerExecs = 0
+            var countingBlockReducer = false
+            fuzzer.events.PreExecute.addListener { (_, purpose) in
+                if countingBlockReducer && purpose == .minimization {
+                    blockReducerExecs += 1
+                }
+            }
+
+            let b = fuzzer.makeBuilder()
+            let cond = b.loadBool(true)
+
+            // 8 unused functions before the required functions (GenericInstructionReducer will
+            // nop their bodies first, testing that nops do not suppress batch block removal).
+            for i in 0..<8 {
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    let s = b.loadString("unused_\(i)")
+                    b.doReturn(s)
+                }
+            }
+
+            // Required outer function #1: contains a kept 0-use simple instruction (`loadInt(42)`),
+            // so `isKeptZeroUseSimple` skips batch-removing the outer function and the scan walks
+            // directly into its body to batch-remove the 4 inner `if` blocks.
+            evaluator.nextInstructionIsImportant(in: b)
+            b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                for _ in 0..<2 {
+                    b.buildIf(cond) {
+                    }
+                }
+                evaluator.nextInstructionIsImportant(in: b)
+                b.loadInt(42)
+                for _ in 0..<2 {
+                    b.buildIf(cond) {
+                    }
+                }
+            }
+
+            // Required outer function #2: contains no kept 0-use simple instructions, so the outer
+            // function is selected into a batch, fails to be removed, and exercises
+            // `onSingleFailure` recursion to batch-remove its 4 inner `if` blocks.
+            evaluator.nextInstructionIsImportant(in: b)
+            b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                for _ in 0..<4 {
+                    b.buildIf(cond) {
+                    }
+                }
+            }
+
+            // 8 more unused functions after the required functions.
+            for i in 8..<16 {
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    let s = b.loadString("unused_\(i)")
+                    b.doReturn(s)
+                }
+            }
+
+            let originalProgram = b.finalize()
+            evaluator.setOriginalProgram(originalProgram)
+
+            b.loadBool(true)
+            b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                b.loadInt(42)
+            }
+            b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+            }
+            let expectedProgram = b.finalize()
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: originalProgram.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            GenericInstructionReducer().reduce(with: helper)
+
+            countingBlockReducer = true
+            BlockReducer().reduce(with: helper)
+            countingBlockReducer = false
+            helper.removeNops()
+
+            let actualProgram = Program(with: helper.code)
+            #expect(expectedProgram == actualProgram)
+            // 16 unused outer functions + 8 inner `if` blocks + 2 required functions reduced in
+            // 13 BlockReducer executions (vs. 28 without batch reduction).
+            #expect(blockReducerExecs == 13)
+        }
+    }
+
+    @Test func testBlockReducerRecursesIntoDroppedOuterBlockGroup() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let cond = b.loadBool(true)
+
+            // `earlyFn` is only used inside `f`'s removable `innerIf`. When the outer `if`, `f`,
+            // and `earlyFn` are batched together and the outer `if` fails to be removed, `f` is
+            // dropped from `leftCandidates`; `onCandidateDropped` must immediately recurse into
+            // `f`'s body so `innerIf` and `innerFn` are removed and `earlyFn` is unlocked and
+            // removed in the same `leftCandidates` pass.
+            let earlyFn = b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+            }
+            let f = b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                let innerFn = b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                }
+                b.buildIf(cond) {
+                    let earlyRes = b.callFunction(earlyFn)
+                    b.buildIf(earlyRes) {
+                    }
+                    let innerRes = b.callFunction(innerFn)
+                    b.buildIf(innerRes) {
+                    }
+                }
+            }
+
+            evaluator.nextInstructionIsImportant(in: b)
+            b.buildIf(cond) {
+                evaluator.nextInstructionIsImportant(in: b)
+                let res = b.callFunction(f)
+                evaluator.nextInstructionIsImportant(in: b)
+                b.buildIf(res) {
+                }
+            }
+
+            let originalProgram = b.finalize()
+            evaluator.setOriginalProgram(originalProgram)
+
+            let expectedCond = b.loadBool(true)
+            let expectedF = b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+            }
+            b.buildIf(expectedCond) {
+                let res = b.callFunction(expectedF)
+                b.buildIf(res) {
+                }
+            }
+            let expectedProgram = b.finalize()
+
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: originalProgram.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            BlockReducer().reduce(with: helper)
+            helper.removeNops()
+
+            let actualProgram = Program(with: helper.code)
+            #expect(expectedProgram == actualProgram)
+        }
+    }
+
 }
