@@ -1,0 +1,198 @@
+// Copyright 2026 Google LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import Foundation
+import Testing
+
+@testable import Fuzzilli
+
+/// A script runner that crashes for all scripts containing the given marker and succeeds otherwise.
+private class CrashingScriptRunner: ScriptRunner {
+    var processArguments: [String] = []
+    var env: [(String, String)] = []
+    let marker: String
+
+    init(crashingOn marker: String) {
+        self.marker = marker
+    }
+
+    func run(_ script: String, withTimeout timeout: UInt32) -> Execution {
+        return MockExecution(
+            outcome: script.contains(marker) ? .crashed(9) : .succeeded,
+            stdout: "", stderr: "", fuzzout: "", execTime: TimeInterval(0.1))
+    }
+
+    func setEnvironmentVariable(_ key: String, to value: String) {}
+
+    func initialize(with fuzzer: Fuzzer) {}
+
+    var isInitialized: Bool {
+        return true
+    }
+}
+
+@Suite struct ParallelCorpusImporterTests {
+    private static let baseFuzzer = makeMockFuzzer()
+
+    private func makePrograms(_ count: Int, firstValue: Int = 0, marker: String? = nil)
+        -> [Program]
+    {
+        return Self.baseFuzzer.sync {
+            (0..<count).map { i in
+                let b = Self.baseFuzzer.makeBuilder()
+                b.loadInt(Int64(firstValue + i))
+                if let marker {
+                    // Call a function named like the marker, so that it's part of the lifted script.
+                    b.callFunction(b.createNamedVariable(forBuiltin: marker))
+                }
+                return b.finalize()
+            }
+        }
+    }
+
+    /// Counts the events dispatched on a fuzzer. Only accessed on that fuzzer's queue.
+    private class EventCounts {
+        var interestingPrograms = 0
+        var completedImports = 0
+        var crashes = 0
+    }
+
+    /// Creates an initialized parent with a corpus import of the given programs scheduled on it.
+    private func makeParent(importing programs: [Program]) -> (
+        Fuzzer, ThreadSafeImportQueue, EventCounts
+    ) {
+        let parent = makeMockFuzzer(config: Configuration(logLevel: .error), initialize: false)
+        let queue = ThreadSafeImportQueue(programs)
+        let counts = EventCounts()
+        parent.sync {
+            parent.registerEventListener(for: parent.events.InterestingProgramFound) { _ in
+                counts.interestingPrograms += 1
+            }
+            parent.registerEventListener(for: parent.events.CorpusImportComplete) {
+                counts.completedImports += 1
+            }
+            parent.registerEventListener(for: parent.events.CrashFound) { _ in
+                counts.crashes += 1
+            }
+            parent.scheduleCorpusImport(queue, importMode: .full)
+            parent.initialize()
+        }
+        return (parent, queue, counts)
+    }
+
+    /// Runs a parallel import of the given queue on the given parent and returns the import workers.
+    private func runParallelImport(
+        on parent: Fuzzer, importing queue: ThreadSafeImportQueue, numWorkers: Int,
+        runner: ScriptRunner? = nil
+    ) -> [Fuzzer] {
+        var workers = [Fuzzer]()
+        let importer = ParallelCorpusImporter(
+            parent: parent, importQueue: queue, importMode: .full, numWorkers: numWorkers
+        ) { instanceId in
+            let worker = makeMockFuzzer(
+                config: Configuration(logLevel: .error, instanceId: instanceId), runner: runner,
+                initialize: false)
+            workers.append(worker)
+            return worker
+        }
+
+        let done = DispatchSemaphore(value: 0)
+        importer.start { done.signal() }
+        #expect(done.wait(timeout: .now() + 60) == .success)
+        return workers
+    }
+
+    @Test func testParallelImport() {
+        let programs = makePrograms(50)
+        let (parent, queue, counts) = makeParent(importing: programs)
+
+        let workers = runParallelImport(on: parent, importing: queue, numWorkers: 4)
+
+        #expect(workers.count == 4)
+        #expect(workers.allSatisfy { worker in worker.sync { worker.isStopped } })
+        #expect(queue.isEmpty)
+        #expect(queue.statistics.numberOfProgramsProcessedSoFar == programs.count)
+        parent.sync {
+            // The parent adopted the merged corpus, completed its import and stored all programs.
+            #expect(parent.state == .fuzzing)
+            #expect(Set(parent.corpus.allPrograms().map { $0.id }) == Set(programs.map { $0.id }))
+            #expect(counts.interestingPrograms == programs.count)
+            #expect(counts.completedImports == 1)
+        }
+    }
+
+    @Test func testImportWorkersThatCannotJoin() {
+        // With a single program, the queue is likely depleted before all import workers joined.
+        let programs = makePrograms(1)
+        let (parent, queue, counts) = makeParent(importing: programs)
+
+        let workers = runParallelImport(on: parent, importing: queue, numWorkers: 4)
+
+        #expect(workers.allSatisfy { worker in worker.sync { worker.isStopped } })
+        parent.sync {
+            #expect(parent.state == .fuzzing)
+            #expect(parent.corpus.size == 1)
+            #expect(counts.completedImports == 1)
+        }
+    }
+
+    @Test func testCrashesAreForwardedToParent() {
+        let marker = "CRASH_MARKER"
+        let programs = makePrograms(3) + makePrograms(1, firstValue: 3, marker: marker)
+        let (parent, queue, counts) = makeParent(importing: programs)
+
+        _ = runParallelImport(
+            on: parent, importing: queue, numWorkers: 2,
+            runner: CrashingScriptRunner(crashingOn: marker))
+
+        parent.sync {
+            // The crashing program isn't imported, but the crash is forwarded to the parent.
+            #expect(parent.corpus.size == 3)
+            #expect(counts.crashes == 1)
+        }
+    }
+
+    @Test func testMergeStatesDeduplicatesPrograms() throws {
+        let shared = makePrograms(2)
+        let onlyFirst = makePrograms(1, firstValue: 2)
+        let onlySecond = makePrograms(1, firstValue: 3)
+
+        func exportedState(of programs: [Program]) throws -> Data {
+            let fuzzer = makeMockFuzzer()
+            return try fuzzer.sync {
+                for program in programs {
+                    fuzzer.corpus.add(program, ProgramAspects(outcome: .succeeded))
+                }
+                return try fuzzer.exportState()
+            }
+        }
+        let states = [
+            try exportedState(of: shared + onlyFirst), try exportedState(of: shared + onlySecond),
+        ]
+
+        let parent = makeMockFuzzer()
+        let importer = ParallelCorpusImporter(
+            parent: parent, importQueue: ThreadSafeImportQueue([]), importMode: .full,
+            numWorkers: 1
+        ) { _ in
+            makeMockFuzzer()
+        }
+        try parent.sync {
+            try parent.importState(importer.mergeStates(states))
+            let expectedIds = (shared + onlyFirst + onlySecond).map { $0.id }
+            #expect(parent.corpus.size == expectedIds.count)
+            #expect(Set(parent.corpus.allPrograms().map { $0.id }) == Set(expectedIds))
+        }
+    }
+}

@@ -784,8 +784,13 @@ public class Fuzzer {
     }
 
     /// Schedules an existing import queue of programs to be imported into this fuzzer.
+    ///
+    /// If `reportsStatistics` is false, the final import statistics aren't printed once the queue is
+    /// depleted. This is used by instances that import (part of) a shared queue on behalf of another
+    /// instance, which reports the statistics of the whole import instead.
     public func scheduleCorpusImport(
-        _ importQueue: ThreadSafeImportQueue, importMode: CorpusImportMode
+        _ importQueue: ThreadSafeImportQueue, importMode: CorpusImportMode,
+        reportsStatistics: Bool = true
     ) {
         dispatchPrecondition(condition: .onQueue(queue))
         // Currently we only allow corpus import when the fuzzer is still uninitialized.
@@ -802,14 +807,20 @@ public class Fuzzer {
             return
         }
 
-        currentCorpusImportJob = CorpusImportJob(queue: importQueue, mode: importMode)
+        currentCorpusImportJob = CorpusImportJob(
+            queue: importQueue, mode: importMode, reportsStatistics: reportsStatistics)
         changeState(to: .corpusImport)
+    }
+
+    /// Returns the current corpus import job if a corpus import is in progress.
+    public var currentImportJob: CorpusImportJob? {
+        guard state == .corpusImport else { return nil }
+        return currentCorpusImportJob
     }
 
     /// Returns the currently active import queue if a corpus import is in progress.
     public var currentImportQueue: ThreadSafeImportQueue? {
-        guard state == .corpusImport else { return nil }
-        return currentCorpusImportJob.queue
+        return currentImportJob?.queue
     }
 
     /// Computes and returns the corpus import progress as percentage.
@@ -1238,9 +1249,32 @@ public class Fuzzer {
     private func finishCorpusImport() {
         dispatchPrecondition(condition: .onQueue(queue))
         assert(state == .corpusImport)
-        printFinalCorpusImportStats()
+        if currentCorpusImportJob.reportsStatistics {
+            printFinalCorpusImportStats()
+        }
         dispatchEvent(events.CorpusImportComplete)
         changeState(to: .fuzzing)
+    }
+
+    /// Completes the current corpus import, which was performed by other instances on behalf of this
+    /// fuzzer (e.g. during a parallel corpus import), by adopting their (merged) state.
+    ///
+    /// This imports the given state (if any), dispatches the InterestingProgramFound event for all
+    /// programs of the resulting corpus (so that, for example, they are stored on disk), and then
+    /// completes the corpus import like a regular one, see finishCorpusImport().
+    public func finishCorpusImport(adopting importedState: Data?) throws {
+        dispatchPrecondition(condition: .onQueue(queue))
+        assert(state == .corpusImport)
+        assert(corpus.isEmpty)
+
+        if let importedState {
+            try importState(importedState)
+        }
+        let origin = ProgramOrigin.corpusImport(mode: currentCorpusImportJob.importMode)
+        for program in corpus.allPrograms() {
+            dispatchEvent(events.InterestingProgramFound, data: (program, origin))
+        }
+        finishCorpusImport()
     }
 
     private func printFinalCorpusImportStats() {
@@ -1551,11 +1585,14 @@ public class Fuzzer {
     }
 
     /// A pending corpus import job together with some statistics.
-    struct CorpusImportJob {
+    public struct CorpusImportJob {
         private let importQueue: ThreadSafeImportQueue
 
-        let importMode: CorpusImportMode
+        public let importMode: CorpusImportMode
         let totalNumberOfProgramsToImport: Int
+
+        /// Whether the final import statistics are printed once the import is complete.
+        let reportsStatistics: Bool
 
         // We use a fixup mutator for fixing imported programs that throw an exception.
         let fixupMutator = FixupMutator(name: "CorpusImportFixupMutator")
@@ -1570,9 +1607,10 @@ public class Fuzzer {
             self.init(queue: ThreadSafeImportQueue(corpus), mode: mode)
         }
 
-        init(queue: ThreadSafeImportQueue, mode: CorpusImportMode) {
+        init(queue: ThreadSafeImportQueue, mode: CorpusImportMode, reportsStatistics: Bool = true) {
             self.importQueue = queue
             self.importMode = mode
+            self.reportsStatistics = reportsStatistics
             self.totalNumberOfProgramsToImport = queue.initialCount
         }
 
@@ -1580,7 +1618,7 @@ public class Fuzzer {
             return importQueue.isEmpty
         }
 
-        var queue: ThreadSafeImportQueue {
+        public var queue: ThreadSafeImportQueue {
             return importQueue
         }
 

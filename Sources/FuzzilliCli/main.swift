@@ -30,6 +30,9 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
             --profile=name               : Select one of several preconfigured profiles.
                                            Available profiles: \(profiles.keys).
             --jobs=n                     : Total number of fuzzing jobs. This will start a main instance and n-1 worker instances.
+            --parallelImport             : Import the corpus (with --resume or --importCorpus) in parallel using n temporary import
+                                           workers before fuzzing starts. The worker instances are started once the import is
+                                           complete. Only supported with the basic corpus.
             --workerDelay=n              : The delay in seconds before starting the worker instances. If not specified, a random
                                            delay between 1 and 10 minutes is used for each worker (default: random), otherwise all workers
                                            are started at the same time.
@@ -157,6 +160,7 @@ if profile == nil || profileName == nil {
 }
 
 let numJobs = args.int(for: "--jobs") ?? 1
+let parallelImport = args.has("--parallelImport")
 let workerDelay = args.int(for: "--workerDelay")
 let logLevelName = args["--logLevel"] ?? "info"
 let engineName = args["--engine"] ?? "mutation"
@@ -439,6 +443,15 @@ if args.has("--bindTo") && !isNetworkParentNode {
 }
 if args.has("--connectTo") && !isNetworkChildNode {
     configError("--connectTo is only valid for the \"leaf\" and \"intermediate\" instanceType")
+}
+
+// The parallel import merges the states of the import workers, which is currently only supported
+// for the basic corpus, and is scoped to in-process instances.
+if parallelImport && corpusName != "basic" {
+    configError("--parallelImport currently only supports --corpus=basic")
+}
+if parallelImport && (isNetworkParentNode || isNetworkChildNode) {
+    configError("--parallelImport is not supported for distributed (network) fuzzing")
 }
 
 func parseAddress(_ argName: String) -> (String, UInt16) {
@@ -1042,8 +1055,8 @@ func makeWorkerConfig(instanceId: Int) -> Configuration {
         machineReadableStats: false)
 }
 
-/// Creates the worker instances and starts them after a delay.
-func startWorkers() {
+/// Creates the worker instances and starts them, after a delay if requested.
+func startWorkers(withDelay: Bool = true) {
     for i in 1..<numJobs {
         // Add thread worker instances if requested
         let worker = makeFuzzer(with: makeWorkerConfig(instanceId: i))
@@ -1064,7 +1077,10 @@ func startWorkers() {
         // and send lots of (probably redundant) programs to the main instance.
         let minDelay: Double
         let maxDelay: Double
-        if let delay = workerDelay {
+        if !withDelay {
+            minDelay = 0
+            maxDelay = 0
+        } else if let delay = workerDelay {
             minDelay = Double(delay) * Seconds
             maxDelay = Double(delay) * Seconds
         } else {
@@ -1082,11 +1098,47 @@ func startWorkers() {
     }
 }
 
-// Start the main fuzzing job and the workers.
-fuzzer.sync {
-    fuzzer.start(runUntil: exitCondition)
+/// Creates a temporary import worker for a parallel corpus import.
+func makeImportWorker(instanceId: Int) -> Fuzzer {
+    let worker = makeFuzzer(with: makeWorkerConfig(instanceId: instanceId))
+    // Like the regular workers, the import workers are part of the shutdownGroup, so that the
+    // process only exits once they have shut down.
+    shutdownGroup.enter()
+    worker.sync {
+        worker.registerEventListener(for: worker.events.ShutdownComplete) { _ in
+            shutdownGroup.leave()
+        }
+    }
+    return worker
 }
-startWorkers()
+
+// Start the main fuzzing job and the workers.
+var parallelImporter: ParallelCorpusImporter? = nil
+if parallelImport, let importJob = fuzzer.sync(do: { fuzzer.currentImportJob }) {
+    // Import the corpus in parallel with temporary import workers while the main instance is idle.
+    // Afterwards, the main instance starts fuzzing and the workers start right away, as the corpus
+    // is complete at that point. They receive it when they synchronize with the main instance.
+    // The periodic statistics of the (idle) main instance are only printed after the import, while
+    // the importer logs the progress of the import.
+    fuzzer.sync {
+        ui.isStatisticsOutputSuspended = true
+    }
+    parallelImporter = ParallelCorpusImporter(
+        parent: fuzzer, importQueue: importJob.queue, importMode: importJob.importMode,
+        numWorkers: numJobs, makeWorker: makeImportWorker)
+    parallelImporter!.start {
+        ui.isStatisticsOutputSuspended = false
+        fuzzer.start(runUntil: exitCondition)
+        DispatchQueue.main.async {
+            startWorkers(withDelay: false)
+        }
+    }
+} else {
+    fuzzer.sync {
+        fuzzer.start(runUntil: exitCondition)
+    }
+    startWorkers()
+}
 
 // Start dispatching tasks on the main queue.
 RunLoop.main.run()

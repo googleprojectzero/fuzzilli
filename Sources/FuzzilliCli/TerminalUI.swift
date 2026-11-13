@@ -33,6 +33,11 @@ class TerminalUI {
     // Counter for statistics updates to control warning frequency
     private var statsUpdateCounter = 0
 
+    // If true, the periodic statistics aren't printed. This is used during a parallel corpus import,
+    // during which the main instance itself is idle, so its statistics wouldn't be meaningful.
+    // Only accessed on the fuzzer's queue.
+    var isStatisticsOutputSuspended = false
+
     init(for fuzzer: Fuzzer) {
         // Event listeners etc. have to be registered on the fuzzer's queue
         fuzzer.sync {
@@ -108,6 +113,7 @@ class TerminalUI {
 
                 // We could also run our own timer on the main queue instead if we want to
                 fuzzer.timers.scheduleTask(every: 60 * Seconds) {
+                    guard !self.isStatisticsOutputSuspended else { return }
                     let data = stats.compute()
                     self.printStats(data, of: fuzzer)
                     self.statsUpdateCounter += 1
