@@ -80,6 +80,7 @@ public let v8Profile = Profile(
         (SharedObjectGenerator, 5),
         (HoleNanGenerator, 5),
         (UndefinedNanGenerator, 5),
+        (UndetectableGenerator, 1),
         (StringShapeGenerator, 5),
         (HeapNumberGenerator, 5),
         (ArrayBufferDetachGenerator, 5),

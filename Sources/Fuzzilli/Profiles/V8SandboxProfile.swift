@@ -569,6 +569,7 @@ let v8SandboxProfile = Profile(
         (SharedObjectGenerator, 5),
         (HoleNanGenerator, 5),
         (UndefinedNanGenerator, 5),
+        (UndetectableGenerator, 1),
         (StringShapeGenerator, 5),
         (ArrayBufferDetachGenerator, 5),
         (V8InterceptorObjectGenerator, 5),

@@ -372,6 +372,10 @@ public let UndefinedNanGenerator = CodeGenerator("UndefinedNanGenerator") { b in
     b.eval("%GetUndefinedNaN()", hasOutput: true)
 }
 
+public let UndetectableGenerator = CodeGenerator("UndetectableGenerator") { b in
+    b.eval("%GetUndetectable()", hasOutput: true)
+}
+
 public let HeapNumberGenerator = CodeGenerator("HeapNumberGenerator", inputs: .preferred(.integer))
 { b, value in
     // This generator prefers an integer input as these have a high chance of being representable as

@@ -87,6 +87,7 @@ let v8HoleFuzzingProfile = Profile(
         (V8SimulateNewspaceFullGenerator, 5),
         (HoleLeakGenerator, 25),
         (ArrayBufferDetachGenerator, 5),
+        (UndetectableGenerator, 1),
         (V8InterceptorObjectGenerator, 5),
         (V8AccessCheckedObjectGenerator, 5),
         (V8SetAccessPolicyGenerator, 5),
