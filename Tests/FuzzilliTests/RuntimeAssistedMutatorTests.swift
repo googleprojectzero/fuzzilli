@@ -236,6 +236,72 @@ struct RuntimeAssistedMutatorTests {
         )
     }
 
+    @Test func testExplorationMutatorInstrumentationSkipsWorkerFunctions() {
+        runExplorationInstrumentationTest(
+            varSelector: { untyped, typed in
+                // Only the untyped variables outside the worker function are candidates.
+                #expect(untyped.map { $0.number } == [3, 12])
+                return untyped
+            },
+            argSelector: { b in
+                return Array(
+                    b.visibleVariables.filter({ b.type(of: $0).Is(.jsAnything) }).prefix(2))
+            },
+            build: { b in
+                _ = b.loadInt(42)
+                _ = b.loadString("foo")
+                _ = b.loadFloat(13.37)
+                _ = b.eval("outside", hasOutput: true)
+                b.buildWorkerFunction(with: .parameters(n: 1)) { _ in
+                    // We need 3 visible variables for exploration to trigger in the instrumenter loop.
+                    _ = b.loadInt(1)
+                    _ = b.loadInt(2)
+                    _ = b.loadInt(3)
+                    _ = b.eval("inside", hasOutput: true)
+                    b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                        _ = b.eval("insideNested", hasOutput: true)
+                    }
+                }
+                _ = b.eval("after", hasOutput: true)
+            },
+            expected: """
+
+                const v3 = outside;
+                explore("v3", v3, this, [42, "foo"], 123);
+                function f4(a5) {
+                    const v9 = inside;
+                    function f10() {
+                        const v11 = insideNested;
+                    }
+                }
+                const v12 = after;
+                explore("v12", v12, this, [42, "foo"], 123);
+
+                """
+        )
+    }
+
+    @Test func testExplorationMutatorInstrumentationOnlyWorkerFunctions() {
+        let config = Configuration(logLevel: .error, forDifferentialFuzzing: true)
+        let fuzzer = makeMockFuzzer(config: config)
+        fuzzer.sync {
+            let mutator = ExplorationMutator()
+            let b = fuzzer.makeBuilder()
+            b.buildWorkerFunction(with: .parameters(n: 1)) { _ in
+                // We need 3 visible variables for exploration to trigger in the instrumenter loop.
+                _ = b.loadInt(1)
+                _ = b.loadInt(2)
+                _ = b.loadInt(3)
+                _ = b.eval("inside", hasOutput: true)
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    _ = b.eval("insideNested", hasOutput: true)
+                }
+            }
+            let program = b.finalize()
+            #expect(mutator.instrument(program, for: fuzzer) == nil)
+        }
+    }
+
     private func runExplorationProcessingTest(
         build: (ProgramBuilder) -> Void,
         actions: [RuntimeAssistedMutator.Action],

@@ -17,6 +17,48 @@ import Testing
 @testable import Fuzzilli
 
 @Suite struct ProbingMutatorTests {
+    @Test func testProbingMutatorSkipsWorkerFunctions() throws {
+        let fuzzer = makeMockFuzzer()
+        try fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let f = b.buildWorkerFunction(with: .parameters(n: 1)) { args in
+                let v1 = b.loadInt(1)
+                b.binary(args[0], v1, with: .Add)
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    let v2 = b.loadInt(2)
+                    b.binary(v2, b.loadInt(3), with: .Add)
+                }
+            }
+            let afterObj = b.createObject(with: [:])
+            b.callFunction(f, withArgs: [afterObj])
+            let program = b.finalize()
+
+            // Only variables used outside the worker function (f and afterObj) are candidates.
+            let instrumented = try #require(ProbingMutator().instrument(program, for: fuzzer))
+            let probes = instrumented.code.filter { $0.op is Probe }
+            #expect(probes.count == 1)
+            #expect(probes.allSatisfy { [f, afterObj].contains($0.input(0)) })
+        }
+    }
+
+    @Test func testProbingMutatorOnlyWorkerFunctions() {
+        let fuzzer = makeMockFuzzer()
+        try fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let _ = b.buildWorkerFunction(with: .parameters(n: 1)) { args in
+                let v1 = b.loadInt(1)
+                b.binary(args[0], v1, with: .Add)
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    let v2 = b.loadInt(2)
+                    b.binary(v2, b.loadInt(3), with: .Add)
+                }
+            }
+            let program = b.finalize()
+
+            #expect(ProbingMutator().instrument(program, for: fuzzer) == nil)
+        }
+    }
+
     @Test func testProbingMutatorBasic() {
         let runner = MockScriptRunner()
         let config = Configuration(logLevel: .error)

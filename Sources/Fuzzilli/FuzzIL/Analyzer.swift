@@ -160,6 +160,14 @@ struct ContextAnalyzer: Analyzer {
         return contextStack.top
     }
 
+    /// Number of currently open blocks with a separate global scope.
+    private var separateGlobalScopeDepth = 0
+
+    /// Whether we're inside a context which doesn't "see" variables outside of the context.
+    public var isInsideSeparateGlobalScope: Bool {
+        return separateGlobalScopeDepth > 0
+    }
+
     public init(isBundle: Bool = false) {
         startingContext = isBundle ? Context.bundle : Context.javascript
         contextStack = Stack([startingContext])
@@ -168,6 +176,10 @@ struct ContextAnalyzer: Analyzer {
     mutating func analyze(_ instr: Instruction) {
         if instr.isBlockEnd {
             contextStack.pop()
+            if instr.op is EndWorkerFunction {
+                assert(separateGlobalScopeDepth > 0)
+                separateGlobalScopeDepth -= 1
+            }
         }
         if instr.isBlockStart {
             var newContext = instr.op.contextOpened
@@ -201,6 +213,10 @@ struct ContextAnalyzer: Analyzer {
                 newContext.remove(.switchCase)
             }
             contextStack.push(newContext)
+
+            if instr.op is BeginWorkerFunction {
+                separateGlobalScopeDepth += 1
+            }
         }
     }
 }

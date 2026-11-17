@@ -129,6 +129,10 @@ public class FixupMutator: RuntimeAssistedMutator {
         }
 
         for instr in program.code {
+            if b.isInsideSeparateGlobalScope {
+                b.append(instr)
+                continue
+            }
             switch instr.op.opcode {
 
             // We only attempt to fix guarded function/constructor calls as we assume that unguarded ones are probably doing something meaningful.

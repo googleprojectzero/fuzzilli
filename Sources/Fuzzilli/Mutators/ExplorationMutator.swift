@@ -83,6 +83,9 @@ public class ExplorationMutator: RuntimeAssistedMutator {
             // We might want to change this to explore the functions that the Wasm module emits.
             guard !(instr.op is WasmOperation || instr.op is WasmTypeOperation) else { continue }
 
+            // The instrumentation boilerplate is not accessible inside a separate global scope.
+            guard !b.isInsideSeparateGlobalScope else { continue }
+
             for v in instr.allOutputs {
                 let type = b.type(of: v)
                 if !type.Is(.jsAnything) {

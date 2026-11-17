@@ -1164,6 +1164,52 @@ struct MutatorTests {
         }
     }
 
+    @Test func testFixupMutatorSkipsWorkerFunctions() throws {
+        let fuzzer = makeMockFuzzer()
+        try fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            b.setProperty("outside", of: b.createObject(with: [:]), to: b.loadInt(42), guard: true)
+            b.buildWorkerFunction(with: .parameters(n: 0)) { _ in
+                b.setProperty(
+                    "inside", of: b.createObject(with: [:]), to: b.loadInt(1), guard: true)
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    b.setProperty(
+                        "insideNested", of: b.createObject(with: [:]), to: b.loadInt(2),
+                        guard: true)
+                }
+            }
+            b.setProperty("after", of: b.createObject(with: [:]), to: b.loadInt(99), guard: true)
+            let program = b.finalize()
+
+            // Guarded operations are always instrumented, except inside the worker function.
+            let instrumented = try #require(FixupMutator().instrument(program, for: fuzzer))
+            let fixups = instrumented.code.compactMap { $0.op as? Fixup }
+            #expect(fixups.map { $0.originalOperation } == ["SetProperty", "SetProperty"])
+            let setProperties = instrumented.code.compactMap { $0.op as? SetProperty }
+            #expect(setProperties.map { $0.propertyName } == ["inside", "insideNested"])
+            #expect(setProperties.allSatisfy { $0.isGuarded })
+        }
+    }
+
+    @Test func testFixupMutatorOnlyWorkerFunctions() {
+        let fuzzer = makeMockFuzzer()
+        try fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            b.buildWorkerFunction(with: .parameters(n: 0)) { _ in
+                b.setProperty(
+                    "inside", of: b.createObject(with: [:]), to: b.loadInt(1), guard: true)
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    b.setProperty(
+                        "insideNested", of: b.createObject(with: [:]), to: b.loadInt(2),
+                        guard: true)
+                }
+            }
+            let program = b.finalize()
+
+            #expect(FixupMutator().instrument(program, for: fuzzer) == nil)
+        }
+    }
+
     @Test func testFixupMutatorPropertyAndElementOperations() throws {
         let fuzzer = makeMockFuzzer()
         try fuzzer.sync {

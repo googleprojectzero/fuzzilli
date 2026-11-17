@@ -17,6 +17,30 @@ import Testing
 @testable import Fuzzilli
 
 struct ProgramBuilderTests {
+    @Test func testIsInsideSeparateGlobalScope() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            #expect(!b.isInsideSeparateGlobalScope)
+            b.buildWorkerFunction(with: .parameters(n: 0)) { _ in
+                #expect(b.isInsideSeparateGlobalScope)
+                // Functions don't propagate the surrounding context, but they are still inside the
+                // separate global scope.
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    #expect(b.isInsideSeparateGlobalScope)
+                }
+                b.buildIf(b.loadBool(true)) {
+                    #expect(b.isInsideSeparateGlobalScope)
+                }
+                b.buildWorkerFunction(with: .parameters(n: 0)) { _ in
+                    #expect(b.isInsideSeparateGlobalScope)
+                }
+                #expect(b.isInsideSeparateGlobalScope)
+            }
+            #expect(!b.isInsideSeparateGlobalScope)
+        }
+    }
+
     @Test func testConstructorTypeGenerationForAllGroups() {
         let fuzzer = makeMockFuzzer()
         fuzzer.sync {

@@ -81,6 +81,11 @@ public class ProgramBuilder {
     /// Context analyzer to keep track of the currently active IL context.
     private var contextAnalyzer: ContextAnalyzer
 
+    /// Whether we're inside a context which doesn't "see" variables outside of the context.
+    public var isInsideSeparateGlobalScope: Bool {
+        return contextAnalyzer.isInsideSeparateGlobalScope
+    }
+
     /// Visible variables management.
     /// The `scopes` stack contains one entry per currently open scope containing all variables created in that scope.
     private(set) var scopes = Stack<[Variable]>([[]])
@@ -3816,6 +3821,9 @@ public class ProgramBuilder {
     }
 
     public func explore(_ v: Variable, id: String, withArgs arguments: [Variable]) {
+        if isInsideSeparateGlobalScope {
+            fatalError("explore not supported inside a separate global scope")
+        }
         let rngSeed = UInt32(truncatingIfNeeded: randomInt())
         emit(
             Explore(id: id, numArguments: arguments.count, rngSeed: rngSeed),
@@ -3823,6 +3831,9 @@ public class ProgramBuilder {
     }
 
     public func probe(_ v: Variable, id: String) {
+        if isInsideSeparateGlobalScope {
+            fatalError("probe not supported inside a separate global scope")
+        }
         emit(Probe(id: id), withInputs: [v])
     }
 
@@ -3831,6 +3842,9 @@ public class ProgramBuilder {
         id: String, action: String, originalOperation: String, arguments: [Variable],
         hasOutput: Bool
     ) -> Variable? {
+        if isInsideSeparateGlobalScope {
+            fatalError("fixup not supported inside a separate global scope")
+        }
         let instr = emit(
             Fixup(
                 id: id, action: action, originalOperation: originalOperation,

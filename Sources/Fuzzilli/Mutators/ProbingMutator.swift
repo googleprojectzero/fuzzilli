@@ -68,10 +68,15 @@ public class ProbingMutator: RuntimeAssistedMutator {
     override func instrument(_ program: Program, for fuzzer: Fuzzer) -> Program? {
         // Determine candidates for probing: every variable that is used at least once as an input is a candidate.
         var usedVariables = VariableSet()
+        var contextAnalyzer = ContextAnalyzer(isBundle: program.code.isBundle)
         for instr in program.code {
+            contextAnalyzer.analyze(instr)
             // TODO: we currently don't want to explore anything in the wasm world.
             // We might want to change this to explore the functions that the Wasm module emits.
             guard !(instr.op is WasmOperation || instr.op is WasmTypeOperation) else { continue }
+
+            // The instrumentation boilerplate is not accessible inside a separate global scope.
+            guard !contextAnalyzer.isInsideSeparateGlobalScope else { continue }
 
             usedVariables.formUnion(instr.inputs)
         }
