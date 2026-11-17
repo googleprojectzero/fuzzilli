@@ -59,6 +59,8 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
             --rareEdgeLimit=n            : Maximum number of corpus seeds that can hit an edge before it is no longer considered rare (default: 8).
             --rarity-splicing-pool-size=n : Number of random non-zero-energy seeds sampled when selecting a program for splicing in the Rarity Corpus (default: 3).
             --rarity-splicing-age-increment=x : Age increment added to a seed each time it is selected as a splicing donor in the Rarity Corpus (default: 0.2).
+            --rarityMaxSeeds=n           : Size of the Rarity Corpus seed table, allocated at startup. When the table is full, adding a seed first
+                                           evicts the seeds with zero energy, then if needed the seed with the lowest energy (default: unlimited).
             --consecutiveMutations=n     : Perform this many consecutive mutations on each sample (default: 5).
             --corpusGenerationIterations=n : Switch from corpus generation to the main fuzzing phase after this many
                                            iterations without finding a new interesting sample (default: 100).
@@ -189,6 +191,7 @@ let rarityExponent = args.double(for: "--rarityExponent") ?? 3.0
 let rareEdgeLimit = args.int(for: "--rareEdgeLimit") ?? 8
 let raritySplicingPoolSize = args.int(for: "--rarity-splicing-pool-size") ?? 3
 let raritySplicingAgeIncrement = args.double(for: "--rarity-splicing-age-increment") ?? 0.2
+let rarityMaxSeeds = args.int(for: "--rarityMaxSeeds")
 let markovDropoutRate = args.double(for: "--markovDropoutRate") ?? 0.10
 let consecutiveMutations = args.int(for: "--consecutiveMutations") ?? 5
 let corpusGenerationIterations = args.int(for: "--corpusGenerationIterations") ?? 100
@@ -336,6 +339,12 @@ if corpusName != "rarity" && args.has("--rarity-splicing-pool-size") {
 }
 if corpusName != "rarity" && args.has("--rarity-splicing-age-increment") {
     configError("--rarity-splicing-age-increment is only compatible with the rarity corpus")
+}
+if corpusName != "rarity" && args.has("--rarityMaxSeeds") {
+    configError("--rarityMaxSeeds is only compatible with the rarity corpus")
+}
+if let rarityMaxSeeds, rarityMaxSeeds < 1 {
+    configError("--rarityMaxSeeds must be at least 1")
 }
 if rareEdgeLimit < 1 || rareEdgeLimit >= Int(UInt8.max) {
     configError("--rareEdgeLimit must be between 1 and \(UInt8.max - 1)")
@@ -736,7 +745,8 @@ func makeFuzzer(with configuration: Configuration) -> Fuzzer {
             rarityExponent: rarityExponent, rareEdgeLimit: rareEdgeLimit,
             splicingPoolSize: raritySplicingPoolSize,
             splicingAgeIncrement: raritySplicingAgeIncrement,
-            covEvaluator: evaluator as ProgramCoverageEvaluator)
+            covEvaluator: evaluator as ProgramCoverageEvaluator,
+            maxSeeds: rarityMaxSeeds)
     default:
         logger.fatal("Invalid corpus name provided")
     }

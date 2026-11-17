@@ -12,72 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import Algorithms
-import Collections
 import Foundation
 
 /// Corpus that schedules programs for mutation based on how rarely their coverage edges
 /// have been seen, decaying with age (mutation rounds and splicing uses) and program size.
 /// Seeds whose energy dropped to 0.0 (all their tracked rare edges saturated) are evicted.
+/// The scheduling logic lives in `RarityCorpusState`.
 public class RarityCorpus: ComponentBase, Collection, Corpus {
     let covEvaluator: ProgramCoverageEvaluator
 
-    private final class Seed: Comparable {
-        let program: Program
-        let rareEdges: [UInt32]
-        let id: Int
-        /// 1.0 per mutation round plus `splicingAgeIncrement` per selection as a splicing donor.
-        var age: Double = 0.0
-        var energy: Double = 0.0
-
-        init(
-            program: Program, rareEdges: [UInt32], id: Int, age: Double = 0.0, energy: Double = 0.0
-        ) {
-            self.program = program
-            self.rareEdges = rareEdges
-            self.id = id
-            self.age = age
-            self.energy = energy
-        }
-
-        static func == (lhs: Seed, rhs: Seed) -> Bool {
-            return lhs.id == rhs.id
-        }
-
-        static func < (lhs: Seed, rhs: Seed) -> Bool {
-            if lhs.energy != rhs.energy {
-                return lhs.energy < rhs.energy
-            }
-            if lhs.age != rhs.age {
-                return lhs.age > rhs.age
-            }
-            if lhs.program.size != rhs.program.size {
-                return lhs.program.size > rhs.program.size
-            }
-            return lhs.id < rhs.id
-        }
-    }
-
-    private var seeds: [Seed] = []
-    /// Total number of seeds ever added, used to give each seed a unique `id`.
-    private var totalEntryCounter = 0
-    private var edgeSeenCount: [UInt8] = []
-    private var energyHeap = Heap<Seed>()
-    private var heapNeedsRebuild = false
+    private let state: RarityCorpusState
 
     /// Exponents controlling how seed energy scales with age, program size, and edge rarity:
     /// energy = rarity / ((age + 1)^ageExponent * (1 + ln(size)^sizeExponent))
     /// where rarity = sum(1 / edgeSeenCount[e]^rarityExponent) over tracked rare edges.
-    private let ageExponent: Double
-    private let sizeExponent: Double
-    private let rarityExponent: Double
-    /// Maximum number of times an edge can be seen across corpus seeds before its rarity weight
-    /// drops to 0 (so thousands of common edges do not outweigh a few genuinely rare ones).
-    private let rareEdgeLimit: UInt8
-    private let splicingPoolSize: Int
-    private let splicingAgeIncrement: Double
-    private let maxTrackedEdgesPerSeed: Int = 128
-
+    /// `rareEdgeLimit` is the number of times an edge can be seen across corpus seeds before its rarity
+    /// weight drops to 0. `maxSeeds`, if set, is the size of the seed table, allocated at startup. When
+    /// the table is full, adding a seed first evicts the zero-energy seeds, then the seed with the
+    /// lowest energy, which can be the new seed.
     public init(
         ageExponent: Double = 1.5,
         sizeExponent: Double = 2.0,
@@ -85,32 +37,13 @@ public class RarityCorpus: ComponentBase, Collection, Corpus {
         rareEdgeLimit: Int = 8,
         splicingPoolSize: Int = 3,
         splicingAgeIncrement: Double = 0.2,
-        covEvaluator: ProgramCoverageEvaluator
+        covEvaluator: ProgramCoverageEvaluator,
+        maxSeeds: Int? = nil
     ) {
-        if rareEdgeLimit < 1 || rareEdgeLimit >= Int(UInt8.max) {
-            fatalError("rareEdgeLimit must be between 1 and \(UInt8.max - 1)")
-        }
-        if !ageExponent.isFinite || ageExponent < 0.0 {
-            fatalError("ageExponent must be a non-negative finite number")
-        }
-        if !sizeExponent.isFinite || sizeExponent < 0.0 {
-            fatalError("sizeExponent must be a non-negative finite number")
-        }
-        if !rarityExponent.isFinite || rarityExponent < 0.0 {
-            fatalError("rarityExponent must be a non-negative finite number")
-        }
-        if splicingPoolSize < 1 {
-            fatalError("splicingPoolSize must be at least 1")
-        }
-        if !splicingAgeIncrement.isFinite || splicingAgeIncrement < 0.0 {
-            fatalError("splicingAgeIncrement must be a non-negative finite number")
-        }
-        self.ageExponent = ageExponent
-        self.sizeExponent = sizeExponent
-        self.rarityExponent = rarityExponent
-        self.rareEdgeLimit = UInt8(rareEdgeLimit)
-        self.splicingPoolSize = splicingPoolSize
-        self.splicingAgeIncrement = splicingAgeIncrement
+        self.state = RarityCorpusState(
+            ageExponent: ageExponent, sizeExponent: sizeExponent, rarityExponent: rarityExponent,
+            rareEdgeLimit: rareEdgeLimit, splicingPoolSize: splicingPoolSize,
+            splicingAgeIncrement: splicingAgeIncrement, maxSeeds: maxSeeds)
         self.covEvaluator = covEvaluator
 
         super.init(name: "RarityCorpus")
@@ -128,11 +61,11 @@ public class RarityCorpus: ComponentBase, Collection, Corpus {
     }
 
     public var size: Int {
-        return seeds.count
+        return state.size
     }
 
     public var isEmpty: Bool {
-        return seeds.isEmpty
+        return state.size == 0
     }
 
     public var supportsFastStateSynchronization: Bool {
@@ -151,178 +84,71 @@ public class RarityCorpus: ComponentBase, Collection, Corpus {
         addInternal(program, allDeterministicEdges: covEvaluator.getAllEdges())
     }
 
+    @discardableResult
     public func add(
         _ program: Program,
         deterministicCoverage: CoverageBitmap, minimizedCoverage: CoverageBitmap? = nil
-    ) {
+    ) -> Bool {
         let allDeterministicEdges = covEvaluator.getAllDeterministicEdges(
             in: deterministicCoverage, intersectedWith: minimizedCoverage)
-        addInternal(program, allDeterministicEdges: allDeterministicEdges)
+        return addInternal(program, allDeterministicEdges: allDeterministicEdges)
     }
 
     /// `allDeterministicEdges` are all edges the program hit in every execution of the
     /// determinism check and in the last minimization run.
+    /// Returns whether the program was added. It is not if `maxSeeds` evicts it right away.
+    @discardableResult
     public func addInternal(
         _ program: Program,
         allDeterministicEdges: [UInt32] = []
-    ) {
-        guard program.size > 0 else { return }
-
-        recordEdgesSeen(allDeterministicEdges)
-
-        // Keep only edges that are still considered rare (seen fewer than `rareEdgeLimit` times)
-        // so that thousands of common edges (an empty program hits ~25K edges deterministically)
-        // do not accumulate and dominate a few genuinely rare edges.
-        // After `recordEdgesSeen`, only the newly discovered edges of this program have
-        // `edgeSeenCount == 1` (previously seen edges have count >= 2). Sorting by `edgeSeenCount`
-        // ascending therefore automatically prioritizes new edges first when capping at `maxTrackedEdgesPerSeed`.
-        let candidateRareEdges = allDeterministicEdges.filter {
-            edgeSeenCount[Int($0)] < rareEdgeLimit
-        }
-        let trackedEdges = Array(
-            candidateRareEdges
-                .sorted { edgeSeenCount[Int($0)] < edgeSeenCount[Int($1)] }
-                .prefix(maxTrackedEdgesPerSeed)
-        )
-
-        let id = totalEntryCounter
-        totalEntryCounter += 1
-        prepareProgramForInclusion(program, index: id)
-        seeds.append(Seed(program: program, rareEdges: trackedEdges, id: id))
-        heapNeedsRebuild = true
-    }
-
-    private func recordEdgesSeen<C: Collection>(_ edges: C) where C.Element == UInt32 {
-        guard let maxEdge = edges.max() else { return }
-        let maxEdgeIndex = Int(maxEdge)
-        if maxEdgeIndex >= edgeSeenCount.count {
-            edgeSeenCount.append(
-                contentsOf: repeatElement(
-                    UInt8(0), count: maxEdgeIndex - edgeSeenCount.count + 1024)
-            )
-        }
-        for edge in edges {
-            let idx = Int(edge)
-            // Even an empty program hits ~25K edges deterministically. We ignore edges seen
-            // >= rareEdgeLimit times so thousands of common edges don't outweigh a few rare ones.
-            // Once an edge reaches rareEdgeLimit its weight is 0, so we can stop counting.
-            if edgeSeenCount[idx] < rareEdgeLimit {
-                edgeSeenCount[idx] += 1
-            }
-        }
-    }
-
-    private func computeRarity(for edges: [UInt32]) -> Double {
-        var sum = 0.0
-        for edge in edges {
-            let seen = edgeSeenCount[Int(edge)]
-            if seen < rareEdgeLimit {
-                sum += 1.0 / Foundation.pow(Double(Swift.max(1, seen)), rarityExponent)
-            }
-        }
-        return sum
-    }
-
-    /// Computes the scheduling energy for a seed based on edge rarity, age, and program size.
-    /// - Size corresponds to the number of FuzzIL instructions (`seed.program.size`).
-    /// - `sizeWeight = 1.0 + ln(size)^sizeExponent` ensures that single-instruction programs have weight 1.0
-    private func computeEnergy(for seed: Seed) -> Double {
-        let rarity = computeRarity(for: seed.rareEdges)
-        let lnSize = Foundation.log(Double(Swift.max(1, seed.program.size)))
-        let sizeWeight = 1.0 + Foundation.pow(lnSize, sizeExponent)
-        return rarity / (Foundation.pow(seed.age + 1.0, ageExponent) * sizeWeight)
+    ) -> Bool {
+        guard program.size > 0 else { return false }
+        let (seed, evicted) = state.add(
+            program, deterministicEdges: allDeterministicEdges,
+            prepare: { self.prepareProgramForInclusion($0, index: $1) })
+        return !evicted.contains { $0 === seed }
     }
 
     func recordCrashEdges(_ edges: [UInt32]) {
         guard !edges.isEmpty else { return }
-        recordEdgesSeen(edges)
-        heapNeedsRebuild = true
-    }
-
-    private func ensureHeapUpdated() {
-        guard heapNeedsRebuild else { return }
-        var activeSeeds: [Seed] = []
-        activeSeeds.reserveCapacity(seeds.count)
-        for seed in seeds {
-            seed.energy = computeEnergy(for: seed)
-            if seed.energy > 0.0 {
-                activeSeeds.append(seed)
-            }
-        }
-        // Energy never increases (edge counts and ages only grow), so a seed with 0.0 energy can
-        // never be scheduled again: evict it from RAM as well. The corpus must never become empty,
-        // so if no seed has energy left, all seeds are kept.
-        if !activeSeeds.isEmpty {
-            seeds = activeSeeds
-        }
-        energyHeap = Heap(activeSeeds)
-        heapNeedsRebuild = false
+        state.recordEdgesSeen(edges)
     }
 
     func seedEnergy(at index: Int) -> Double {
-        ensureHeapUpdated()
-        return computeEnergy(for: seeds[index])
+        return state.computeEnergy(for: state.allSeeds[index])
     }
 
     func seedRarity(at index: Int) -> Double {
-        return computeRarity(for: seeds[index].rareEdges)
+        return state.computeRarity(for: state.allSeeds[index].rareEdges)
     }
 
     func seedAge(at index: Int) -> Double {
-        return seeds[index].age
+        return state.allSeeds[index].age
     }
 
     func edgeCount(for edge: UInt32) -> Int {
-        let idx = Int(edge)
-        return idx < edgeSeenCount.count ? Int(edgeSeenCount[idx]) : 0
+        return state.edgeCount(for: edge)
+    }
+
+    /// For tests: describes the first difference between the incremental state and a full
+    /// recomputation, or returns nil.
+    func checkConsistency() -> String? {
+        return state.checkConsistency()
     }
 
     public func randomElementForSplicing() -> Program {
-        assert(!seeds.isEmpty)
-        ensureHeapUpdated()
-        // Tournament selection: sample `splicingPoolSize` non-zero-energy seeds without
-        // replacement and pick the highest-energy one. This favors higher-energy donors
-        // while still allowing lower-energy active seeds to be chosen when high-energy
-        // seeds are not in the random sample.
-        let pool = energyHeap.unordered.isEmpty ? seeds : energyHeap.unordered
-        let donor = pool.randomSample(count: splicingPoolSize).max()!
-        // Splicing and mutation share `age` as a unified usage counter so seeds heavily used
-        // as splicing donors also decay in energy. Since `Collections.Heap` does not support
-        // arbitrary-element key updates, we defer recomputing `donor.energy` (leaving it slightly
-        // higher than its true value) until that `donor` is popped by `energyHeap.popMax()` in
-        // `randomElementForMutating()` or the whole heap is rebuilt on the next corpus addition/crash.
-        // TODO(rherouart): Experiment with rebuilding the heap (`heapNeedsRebuild = true`) on splicing.
-        donor.age += splicingAgeIncrement
-        return donor.program
+        return state.pickForSplicing().program
     }
 
     public func randomElementForMutating() -> Program {
-        let program = pickForMutating()
+        let program = state.pickForMutating().program
         ExecutionPurposeStatistics.instance(for: fuzzer)?.recordMutationPick(
             of: program, by: fuzzer.id)
         return program
     }
 
-    private func pickForMutating() -> Program {
-        assert(!seeds.isEmpty)
-        ensureHeapUpdated()
-
-        guard let seed = energyHeap.popMax() else {
-            let idx = Int.random(in: 0..<seeds.count)
-            seeds[idx].age += 1
-            return seeds[idx].program
-        }
-
-        seed.age += 1
-        seed.energy = computeEnergy(for: seed)
-        if seed.energy > 0.0 {
-            energyHeap.insert(seed)
-        }
-        return seed.program
-    }
-
     public func allPrograms() -> [Program] {
-        return seeds.map { $0.program }
+        return state.allSeeds.map { $0.program }
     }
 
     private struct SerializedState: Codable {
@@ -333,60 +159,48 @@ public class RarityCorpus: ComponentBase, Collection, Corpus {
     }
 
     public func exportState() throws -> Data {
-        let programs = allPrograms()
-        let state = SerializedState(
+        let seeds = state.allSeeds
+        let programs = seeds.map { $0.program }
+        let serialized = SerializedState(
             programs: try encodeProtobufCorpus(programs),
             seedEdges: seeds.map { $0.rareEdges },
             seedAges: seeds.map { $0.age },
-            edgeSeenCount: edgeSeenCount
+            edgeSeenCount: state.edgeSeenCount
         )
-        let res = try PropertyListEncoder().encode(state)
+        let res = try PropertyListEncoder().encode(serialized)
         logger.info("Successfully serialized \(programs.count) programs")
         return res
     }
 
     public func importState(_ buffer: Data) throws {
-        let state = try PropertyListDecoder().decode(SerializedState.self, from: buffer)
-        let newPrograms = try decodeProtobufCorpus(state.programs)
-        guard newPrograms.count == state.seedEdges.count,
-            newPrograms.count == state.seedAges.count,
-            state.seedAges.allSatisfy({ $0.isFinite && $0 >= 0 })
+        let serialized = try PropertyListDecoder().decode(SerializedState.self, from: buffer)
+        let newPrograms = try decodeProtobufCorpus(serialized.programs)
+        guard newPrograms.count == serialized.seedEdges.count,
+            newPrograms.count == serialized.seedAges.count,
+            serialized.seedAges.allSatisfy({ $0.isFinite && $0 >= 0 })
         else {
             throw FuzzilliError.corpusImportError("Mismatched program and rarity metadata counts")
         }
-
-        edgeSeenCount = state.edgeSeenCount
-        if let maxEdge = state.seedEdges.joined().max(), Int(maxEdge) >= edgeSeenCount.count {
-            edgeSeenCount.append(
-                contentsOf: repeatElement(UInt8(0), count: Int(maxEdge) - edgeSeenCount.count + 1)
-            )
+        if let maxSeeds = state.maxSeeds, newPrograms.count > maxSeeds {
+            throw FuzzilliError.corpusImportError(
+                "\(newPrograms.count) seeds do not fit in a table of \(maxSeeds) seeds")
         }
-
-        seeds.removeAll(keepingCapacity: true)
-        seeds.reserveCapacity(newPrograms.count)
-        for i in 0..<newPrograms.count {
-            let program = newPrograms[i]
-            prepareProgramForInclusion(program, index: i)
-            seeds.append(
-                Seed(
-                    program: program, rareEdges: state.seedEdges[i], id: i,
-                    age: state.seedAges[i])
-            )
-        }
-        totalEntryCounter = newPrograms.count
-        heapNeedsRebuild = true
+        state.load(
+            programs: newPrograms, seedEdges: serialized.seedEdges, seedAges: serialized.seedAges,
+            edgeSeenCount: serialized.edgeSeenCount,
+            prepare: { self.prepareProgramForInclusion($0, index: $1) })
     }
 
     public var startIndex: Int {
-        return seeds.startIndex
+        return 0
     }
 
     public var endIndex: Int {
-        return seeds.endIndex
+        return state.size
     }
 
     public subscript(index: Int) -> Program {
-        return seeds[index].program
+        return state.seed(at: index).program
     }
 
     public func index(after i: Int) -> Int {

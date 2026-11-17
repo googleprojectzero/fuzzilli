@@ -38,7 +38,8 @@ import Testing
         rarityExponent: Double = 3.0,
         rareEdgeLimit: Int = 8,
         splicingPoolSize: Int = 3,
-        splicingAgeIncrement: Double = 0.2
+        splicingAgeIncrement: Double = 0.2,
+        maxSeeds: Int? = nil
     ) -> RarityCorpus {
         return RarityCorpus(
             ageExponent: ageExponent,
@@ -47,7 +48,8 @@ import Testing
             rareEdgeLimit: rareEdgeLimit,
             splicingPoolSize: splicingPoolSize,
             splicingAgeIncrement: splicingAgeIncrement,
-            covEvaluator: ProgramCoverageEvaluator(runner: MockScriptRunner())
+            covEvaluator: ProgramCoverageEvaluator(runner: MockScriptRunner()),
+            maxSeeds: maxSeeds
         )
     }
 
@@ -332,7 +334,9 @@ import Testing
     }
 
     @Test func testSplicingSelectsNonZeroEnergySeedsAndFavorsHighEnergy() {
-        let corpus = makeCorpus(splicingPoolSize: 20)
+        // Splicing ages the donor and immediately lowers its energy. Disable that here so that the
+        // highest-energy seed stays the same across all selections.
+        let corpus = makeCorpus(splicingPoolSize: 20, splicingAgeIncrement: 0.0)
         let fuzzer = makeMockFuzzer(corpus: corpus)
 
         fuzzer.sync {
@@ -360,6 +364,185 @@ import Testing
             // all 20 of them and `.max()` always returns `maxProg`.
             for _ in 0..<20 {
                 #expect(corpus.randomElementForSplicing() == maxProg)
+            }
+        }
+    }
+
+    @Test func testSplicingUpdatesDonorEnergyImmediately() {
+        let corpus = makeCorpus(ageExponent: 1.0, splicingAgeIncrement: 1.0)
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+
+        fuzzer.sync {
+            let progA = makeProgram(for: fuzzer, intVal: 1)
+            let progB = makeProgram(for: fuzzer, intVal: 2)
+            // Energies: A = 3.0, B = 2.0.
+            corpus.addInternal(progA, allDeterministicEdges: [1, 2, 3])
+            corpus.addInternal(progB, allDeterministicEdges: [4, 5])
+
+            #expect(corpus.randomElementForSplicing() == progA)
+            // A's energy is now 3.0 / 2 = 1.5 < 2.0, so the next mutation picks B.
+            #expect(corpus.checkConsistency() == nil)
+            #expect(corpus.randomElementForMutating() == progB)
+        }
+    }
+
+    @Test func testMaxSeedsEvictsLowestEnergySeed() {
+        let corpus = makeCorpus(maxSeeds: 2)
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+
+        fuzzer.sync {
+            let prog2 = makeProgram(for: fuzzer, intVal: 2)
+            let prog1 = makeProgram(for: fuzzer, intVal: 1)
+            let prog3 = makeProgram(for: fuzzer, intVal: 3)
+            corpus.addInternal(prog2, allDeterministicEdges: [1, 2])
+            corpus.addInternal(prog1, allDeterministicEdges: [3])
+            corpus.addInternal(prog3, allDeterministicEdges: [4, 5, 6])
+
+            #expect(corpus.size == 2)
+            #expect(Set(corpus.allPrograms().map { $0.id }) == Set([prog2.id, prog3.id]))
+            #expect(corpus.checkConsistency() == nil)
+        }
+    }
+
+    @Test func testMaxSeedsCountsZeroEnergySeedsAndEvictsThemFirst() {
+        let corpus = makeCorpus(rareEdgeLimit: 2, maxSeeds: 3)
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+
+        fuzzer.sync {
+            let progA = makeProgram(for: fuzzer, intVal: 1)
+            let progB = makeProgram(for: fuzzer, intVal: 2)
+            let progC = makeProgram(for: fuzzer, intVal: 3)
+            let progD = makeProgram(for: fuzzer, intVal: 4)
+            // Edge 1 reaches the limit with B, so A and B have 0.0 energy.
+            corpus.addInternal(progA, allDeterministicEdges: [1])
+            corpus.addInternal(progB, allDeterministicEdges: [1])
+            corpus.addInternal(progC, allDeterministicEdges: [2])
+            // The zero-energy seeds count, so the table is full.
+            #expect(corpus.size == 3)
+            // D evicts A and B, but not C, which has the lowest positive energy.
+            corpus.addInternal(progD, allDeterministicEdges: [3, 4])
+            #expect(corpus.allPrograms().map { $0.id } == [progC.id, progD.id])
+            #expect(corpus.checkConsistency() == nil)
+        }
+    }
+
+    @Test func testMaxSeedsEvictsNewSeedWithLowestEnergy() {
+        let corpus = makeCorpus(maxSeeds: 2)
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+
+        fuzzer.sync {
+            let progA = makeProgram(for: fuzzer, intVal: 1)
+            let progB = makeProgram(for: fuzzer, intVal: 2)
+            let progC = makeProgram(for: fuzzer, intVal: 3)
+            #expect(corpus.addInternal(progA, allDeterministicEdges: [1, 2]))
+            #expect(corpus.addInternal(progB, allDeterministicEdges: [3, 4]))
+            // C has the lowest energy, so it is rejected right away without polluting edge counts.
+            #expect(!corpus.addInternal(progC, allDeterministicEdges: [5]))
+            #expect(corpus.edgeCount(for: 5) == 0)
+            #expect(corpus.allPrograms().map { $0.id } == [progA.id, progB.id])
+            #expect(corpus.checkConsistency() == nil)
+        }
+    }
+
+    @Test func testMaxSeedsAllZeroEnergyEvictsOnlyOneSeed() {
+        let corpus = makeCorpus(rareEdgeLimit: 2, maxSeeds: 3)
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+
+        fuzzer.sync {
+            let programs = (0..<4).map { makeProgram(for: fuzzer, intVal: Int64($0)) }
+            // Saturate edge 1 across all three seeds so all have 0.0 energy.
+            for i in 0..<3 {
+                #expect(corpus.addInternal(programs[i], allDeterministicEdges: [1]))
+            }
+            #expect(corpus.size == 3)
+            // Adding another 0.0-energy seed evicts just one dead seed instead of wiping the corpus.
+            #expect(corpus.addInternal(programs[3], allDeterministicEdges: [1]))
+            #expect(corpus.size == 3)
+            #expect(corpus.checkConsistency() == nil)
+            // Empty-heap fallback picks work in O(1) and keep state consistent.
+            _ = corpus.randomElementForMutating()
+            _ = corpus.randomElementForSplicing()
+            #expect(corpus.size == 3)
+            #expect(corpus.checkConsistency() == nil)
+        }
+    }
+
+    @Test func testDenseStorageAndInsertionOrderOnEviction() throws {
+        let corpus = makeCorpus(maxSeeds: 3)
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+        let other = makeCorpus()
+        let otherFuzzer = makeMockFuzzer(corpus: other)
+
+        try fuzzer.sync {
+            let programs = (0..<4).map { makeProgram(for: fuzzer, intVal: Int64($0)) }
+            // Energies 3.0, 1.0 and 2.0.
+            corpus.addInternal(programs[0], allDeterministicEdges: [1, 2, 3])
+            corpus.addInternal(programs[1], allDeterministicEdges: [4])
+            corpus.addInternal(programs[2], allDeterministicEdges: [5, 6])
+            // Evicts the second seed via O(1) swap-remove, keeping Collection indices dense 0..<3.
+            corpus.addInternal(programs[3], allDeterministicEdges: [7, 8, 9, 10])
+            #expect(corpus.startIndex == 0)
+            #expect(corpus.endIndex == 3)
+            #expect(
+                Array(corpus).map { $0.id }.sorted()
+                    == [programs[0].id, programs[2].id, programs[3].id].sorted())
+            #expect(corpus.checkConsistency() == nil)
+
+            // allPrograms() and the exported state keep the insertion order, not the dense array order.
+            let insertionOrder = [programs[0], programs[2], programs[3]].map { $0.id }
+            #expect(corpus.allPrograms().map { $0.id } == insertionOrder)
+            let state = try corpus.exportState()
+            try otherFuzzer.sync {
+                try other.importState(state)
+                #expect(other.allPrograms().map { $0.id } == insertionOrder)
+            }
+        }
+    }
+
+    @Test func testImportStateRejectsMoreSeedsThanTheTableSize() throws {
+        let corpus = makeCorpus()
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+        let small = makeCorpus(maxSeeds: 1)
+        let smallFuzzer = makeMockFuzzer(corpus: small)
+
+        try fuzzer.sync {
+            corpus.addInternal(makeProgram(for: fuzzer, intVal: 1), allDeterministicEdges: [1])
+            corpus.addInternal(makeProgram(for: fuzzer, intVal: 2), allDeterministicEdges: [2])
+            let state = try corpus.exportState()
+            smallFuzzer.sync {
+                #expect(throws: FuzzilliError.self) { try small.importState(state) }
+                #expect(small.size == 0)
+            }
+        }
+    }
+
+    @Test func testIncrementalStateMatchesFullRecomputation() {
+        let corpus = makeCorpus(rareEdgeLimit: 4, splicingPoolSize: 2, maxSeeds: 10)
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+        var rng = SystemRandomNumberGenerator()
+
+        fuzzer.sync {
+            for i in 0..<500 {
+                switch Int.random(in: 0..<10, using: &rng) {
+                case 0..<4:
+                    // Edges from a small range so that many edges saturate.
+                    let numEdges = Int.random(in: 1...6, using: &rng)
+                    let edges = (0..<numEdges).map { _ in UInt32.random(in: 1...60, using: &rng) }
+                    let program = makeProgramOfSize(
+                        for: fuzzer, count: Int.random(in: 1...5, using: &rng))
+                    corpus.addInternal(
+                        program, allDeterministicEdges: edges + edges.map { $0 + 30 })
+                case 4..<7:
+                    if !corpus.isEmpty { let _ = corpus.randomElementForMutating() }
+                case 7..<9:
+                    if !corpus.isEmpty { let _ = corpus.randomElementForSplicing() }
+                default:
+                    corpus.recordCrashEdges([UInt32.random(in: 1...90, using: &rng)])
+                }
+                if let error = corpus.checkConsistency() {
+                    Issue.record("Inconsistent state after operation \(i): \(error)")
+                    return
+                }
             }
         }
     }
