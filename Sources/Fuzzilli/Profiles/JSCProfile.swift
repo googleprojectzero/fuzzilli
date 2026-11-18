@@ -39,7 +39,7 @@ private let GcGenerator = CodeGenerator("GcGenerator") { b in
 }
 
 let jscProfile = Profile(
-    processArgs: { randomize, isWasmEnabled in
+    processArgs: { config in
         var args = [
             "--validateOptions=true",
             // No need to call functions thousands of times before they are JIT compiled
@@ -55,7 +55,7 @@ let jscProfile = Profile(
             "--reprl",
         ]
 
-        guard randomize else { return args }
+        guard config.randomize else { return args }
 
         args.append("--useBaselineJIT=\(probability(0.9) ? "true" : "false")")
         args.append("--useDFGJIT=\(probability(0.9) ? "true" : "false")")

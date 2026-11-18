@@ -13,7 +13,7 @@
 // limitations under the License.
 
 let njsProfile = Profile(
-    processArgs: { randomize, isWasmEnabled in
+    processArgs: { _ in
         ["fuzz"]
     },
 

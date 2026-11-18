@@ -314,7 +314,7 @@ let jsModuleSourceConstructor = ObjectGroup(
 )
 
 let xsProfile = Profile(
-    processArgs: { randomize, isWasmEnabled in
+    processArgs: { _ in
         ["-f"]
     },
 

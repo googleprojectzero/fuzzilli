@@ -12,8 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+public struct ProcessArgsConfig {
+    public let randomize: Bool
+    public let isWasmEnabled: Bool
+    public let enableCustomDescriptors: Bool
+
+    public init(
+        randomize: Bool = false,
+        isWasmEnabled: Bool = false,
+        enableCustomDescriptors: Bool = false
+    ) {
+        self.randomize = randomize
+        self.isWasmEnabled = isWasmEnabled
+        self.enableCustomDescriptors = enableCustomDescriptors
+    }
+}
+
 public struct Profile {
-    public let processArgs: (_ randomize: Bool, _ isWasmEnabled: Bool) -> [String]
+    public let processArgs: (_ config: ProcessArgsConfig) -> [String]
     // if not nil, then this is profile for differential fuzzing
     public let processArgsReference: [String]?
     public let processEnv: [String: String]

@@ -153,8 +153,8 @@ let BytecodeFuzzer = ProgramTemplate("BytecodeFuzzer") { b in
 }
 
 let v8SandboxProfile = Profile(
-    processArgs: { randomize, isWasmEnabled in
-        v8ProcessArgs(randomize: randomize, isWasmEnabled: isWasmEnabled, forSandbox: true)
+    processArgs: { config in
+        v8ProcessArgs(config: config, forSandbox: true)
     },
 
     processArgsReference: nil,

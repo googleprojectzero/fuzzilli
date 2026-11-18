@@ -570,8 +570,13 @@ func loadCorpus(from dirPath: String) -> [Program] {
 // When using multiple jobs, all Fuzzilli instances should use the same arguments for the JS shell, even if
 // argument randomization is enabled. This way, their corpora are "compatible" and crashes that require
 // (a subset of) the randomly chosen flags can be reproduced on the main instance.
+let processArgsConfig = ProcessArgsConfig(
+    randomize: argumentRandomization,
+    isWasmEnabled: enableWasm,
+    enableCustomDescriptors: enableCustomDescriptors
+)
 let jsShellArguments =
-    profile.processArgs(argumentRandomization, enableWasm)
+    profile.processArgs(processArgsConfig)
     + additionalArguments.split(separator: ",").map(String.init)
 logger.info("Using the following arguments for the target engine: \(jsShellArguments)")
 

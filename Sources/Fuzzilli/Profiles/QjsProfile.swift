@@ -13,7 +13,7 @@
 // limitations under the License.
 
 let qjsProfile = Profile(
-    processArgs: { randomize, isWasmEnabled in
+    processArgs: { _ in
         ["--reprl"]
     },
 

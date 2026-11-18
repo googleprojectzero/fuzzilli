@@ -13,8 +13,8 @@
 // limitations under the License.
 
 public let v8Profile = Profile(
-    processArgs: { randomize, isWasmEnabled in
-        v8ProcessArgs(randomize: randomize, isWasmEnabled: isWasmEnabled, forSandbox: false)
+    processArgs: { config in
+        v8ProcessArgs(config: config, forSandbox: false)
     },
 
     processArgsReference: nil,

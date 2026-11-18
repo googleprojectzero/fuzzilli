@@ -1392,7 +1392,7 @@ public let TurbofanTierUpNotEagerInlinedCallFuzzer = turbofanTierUpCallFuzzer(
 // Configure V8 invocation arguments. `forSandbox` is used by the V8SandboxProfile. As the sandbox
 // fuzzer does not crash on regular assertions, most validation flags do not make sense in that
 // configuraiton.
-public func v8ProcessArgs(randomize: Bool, isWasmEnabled: Bool, forSandbox: Bool) -> [String] {
+public func v8ProcessArgs(config: ProcessArgsConfig, forSandbox: Bool) -> [String] {
     var args = [
         "--expose-gc",
         "--expose-externalize-string",
@@ -1413,7 +1413,12 @@ public func v8ProcessArgs(randomize: Bool, isWasmEnabled: Bool, forSandbox: Bool
         args.append("--disable-in-process-stack-traces")
     }
 
-    guard randomize else { return args }
+    guard config.randomize else { return args }
+
+    func chooseBooleanFlagRandomly(_ flag: String) {
+        assert(!flag.starts(with: "--"))
+        args.append(probability(0.5) ? "--\(flag)" : "--no-\(flag)")
+    }
 
     // Prioritize fuzzing "future" logic as it is more likely to have bugs but keep some basic
     // coverage for the shipping non-future logic.
@@ -1601,7 +1606,7 @@ public func v8ProcessArgs(randomize: Bool, isWasmEnabled: Bool, forSandbox: Bool
     let maglevEnabled = !args.contains("--no-maglev")
     let turbolevEnabled = args.contains("--turbolev")
     if !forSandbox && (maglevEnabled || turbolevEnabled)
-        && probability(isWasmEnabled ? 0.1 : 0.2)
+        && probability(config.isWasmEnabled ? 0.1 : 0.2)
     {
         args.append("--fuzzilli-enable-optimized-code-coverage")
     }
@@ -1649,6 +1654,10 @@ public func v8ProcessArgs(randomize: Bool, isWasmEnabled: Bool, forSandbox: Bool
     }
     if probability(0.5) {
         args.append("--stress-wasm-stack-switching")
+    }
+
+    if config.enableCustomDescriptors {
+        chooseBooleanFlagRandomly("wasm-merged-descriptors")
     }
 
     if probability(0.5) {
@@ -1795,49 +1804,44 @@ public func v8ProcessArgs(randomize: Bool, isWasmEnabled: Bool, forSandbox: Bool
     // More exotic configuration changes.
     //
     if probability(0.05) {
-        func chooseBooleanFlag(_ flag: String) {
-            assert(!flag.starts(with: "--"))
-            args.append(probability(0.5) ? "--\(flag)" : "--no-\(flag)")
-        }
-
         if probability(0.5) { args.append("--stress-gc-during-compilation") }
         if probability(0.5) { args.append("--lazy-new-space-shrinking") }
         if probability(0.5) { args.append("--stress-wasm-memory-moving") }
         if probability(0.5) { args.append("--stress-background-compile") }
 
-        chooseBooleanFlag("always-sparkplug")
-        chooseBooleanFlag("always-osr")
-        chooseBooleanFlag("concurrent-osr")
-        chooseBooleanFlag("force-slow-path")
-        chooseBooleanFlag("lazy")
-        chooseBooleanFlag("lazy-eval")
+        chooseBooleanFlagRandomly("always-sparkplug")
+        chooseBooleanFlagRandomly("always-osr")
+        chooseBooleanFlagRandomly("concurrent-osr")
+        chooseBooleanFlagRandomly("force-slow-path")
+        chooseBooleanFlagRandomly("lazy")
+        chooseBooleanFlagRandomly("lazy-eval")
 
         // Maglev related flags
-        chooseBooleanFlag("maglev-inline-api-calls")
-        chooseBooleanFlag("maglev-inlining")
-        chooseBooleanFlag("maglev-optimistic-peeled-loops")
-        chooseBooleanFlag("maglev-poly-calls")
-        chooseBooleanFlag("maglev-truncation")
-        chooseBooleanFlag("maglev-cse")
-        chooseBooleanFlag("maglev-range-analysis")
-        chooseBooleanFlag("maglev-escape-analysis")
+        chooseBooleanFlagRandomly("maglev-inline-api-calls")
+        chooseBooleanFlagRandomly("maglev-inlining")
+        chooseBooleanFlagRandomly("maglev-optimistic-peeled-loops")
+        chooseBooleanFlagRandomly("maglev-poly-calls")
+        chooseBooleanFlagRandomly("maglev-truncation")
+        chooseBooleanFlagRandomly("maglev-cse")
+        chooseBooleanFlagRandomly("maglev-range-analysis")
+        chooseBooleanFlagRandomly("maglev-escape-analysis")
 
         // Compiler related flags
-        chooseBooleanFlag("turbo-move-optimization")
-        chooseBooleanFlag("turbo-jt")  // jump threading
-        chooseBooleanFlag("turbo-loop-peeling")
-        chooseBooleanFlag("turbo-loop-variable")
-        chooseBooleanFlag("turbo-loop-rotation")
-        chooseBooleanFlag("turbo-cf-optimization")
-        chooseBooleanFlag("turbo-escape")
-        chooseBooleanFlag("turbo-allocation-folding")
-        chooseBooleanFlag("turbo-instruction-scheduling")
-        chooseBooleanFlag("turbo-stress-instruction-scheduling")
-        chooseBooleanFlag("turbo-store-elimination")
-        chooseBooleanFlag("turbo-rewrite-far-jumps")
-        chooseBooleanFlag("turbo-optimize-apply")
-        chooseBooleanFlag("turbo-load-elimination")
-        chooseBooleanFlag("turbo-inlining")
+        chooseBooleanFlagRandomly("turbo-move-optimization")
+        chooseBooleanFlagRandomly("turbo-jt")  // jump threading
+        chooseBooleanFlagRandomly("turbo-loop-peeling")
+        chooseBooleanFlagRandomly("turbo-loop-variable")
+        chooseBooleanFlagRandomly("turbo-loop-rotation")
+        chooseBooleanFlagRandomly("turbo-cf-optimization")
+        chooseBooleanFlagRandomly("turbo-escape")
+        chooseBooleanFlagRandomly("turbo-allocation-folding")
+        chooseBooleanFlagRandomly("turbo-instruction-scheduling")
+        chooseBooleanFlagRandomly("turbo-stress-instruction-scheduling")
+        chooseBooleanFlagRandomly("turbo-store-elimination")
+        chooseBooleanFlagRandomly("turbo-rewrite-far-jumps")
+        chooseBooleanFlagRandomly("turbo-optimize-apply")
+        chooseBooleanFlagRandomly("turbo-load-elimination")
+        chooseBooleanFlagRandomly("turbo-inlining")
         args.append(
             chooseUniform(from: [
                 "--no-enable-sse3", "--no-enable-ssse3", "--no-enable-sse4-1", "--no-enable-sse4-2",
@@ -1845,21 +1849,21 @@ public func v8ProcessArgs(randomize: Bool, isWasmEnabled: Bool, forSandbox: Bool
                 "--no-enable-bmi1", "--no-enable-bmi2", "--no-enable-lzcnt", "--no-enable-popcnt",
             ]))
 
-        chooseBooleanFlag("turboshaft-loop-unrolling")
-        chooseBooleanFlag("turboshaft-load-elimination")
-        chooseBooleanFlag("turboshaft-string-concat-escape-analysis")
+        chooseBooleanFlagRandomly("turboshaft-loop-unrolling")
+        chooseBooleanFlagRandomly("turboshaft-load-elimination")
+        chooseBooleanFlagRandomly("turboshaft-string-concat-escape-analysis")
 
         // Wasm related flags
-        chooseBooleanFlag("wasm-loop-peeling")
-        chooseBooleanFlag("turboshaft-wasm-load-elimination")
-        chooseBooleanFlag("wasm-loop-unrolling")
-        chooseBooleanFlag("wasm-inlining")
-        chooseBooleanFlag("wasm-opt")
-        chooseBooleanFlag("wasm-deopt")
-        chooseBooleanFlag("wasm-enforce-bounds-checks")
-        chooseBooleanFlag("wasm-math-intrinsics")
-        chooseBooleanFlag("wasm-bulkmem-inlining")
-        chooseBooleanFlag("wasm-lazy-compilation")
+        chooseBooleanFlagRandomly("wasm-loop-peeling")
+        chooseBooleanFlagRandomly("turboshaft-wasm-load-elimination")
+        chooseBooleanFlagRandomly("wasm-loop-unrolling")
+        chooseBooleanFlagRandomly("wasm-inlining")
+        chooseBooleanFlagRandomly("wasm-opt")
+        chooseBooleanFlagRandomly("wasm-deopt")
+        chooseBooleanFlagRandomly("wasm-enforce-bounds-checks")
+        chooseBooleanFlagRandomly("wasm-math-intrinsics")
+        chooseBooleanFlagRandomly("wasm-bulkmem-inlining")
+        chooseBooleanFlagRandomly("wasm-lazy-compilation")
     }
 
     return args

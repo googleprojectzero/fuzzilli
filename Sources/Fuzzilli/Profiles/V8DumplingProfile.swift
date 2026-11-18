@@ -13,7 +13,7 @@
 // limitations under the License.
 
 let v8DumplingProfile = Profile(
-    processArgs: { randomize, isWasmEnabled in
+    processArgs: { _ in
         var args = [
             "--expose-gc",
             "--expose-externalize-string",
