@@ -56,9 +56,6 @@ public class JavaScriptLifter: Lifter {
     /// This environment is used if we need to re-type a program before we compile Wasm code.
     private var environment: JavaScriptEnvironment
 
-    /// Counter to assist the lifter in detecting nested CodeStrings
-    private var codeStringNestingLevel = 0
-
     /// Force emission of variables even if the result is unused.
     private let alwaysEmitVariables: Bool
 
@@ -821,11 +818,7 @@ public class JavaScriptLifter: Lifter {
                     let VALUE = input(i - 1)
                     parts.append("${\(VALUE)}\(op.parts[i])")
                 }
-                // See BeginCodeString case.
-                let count = Int(pow(2, Double(codeStringNestingLevel))) - 1
-                let escapeSequence = String(repeating: "\\", count: count)
-                let expr = TemplateLiteral.new(
-                    "\(escapeSequence)`" + parts.joined() + "\(escapeSequence)`")
+                let expr = TemplateLiteral.new("`" + parts.joined() + "`")
                 w.assign(expr, to: instr.output)
 
             case .getProperty(let op):
@@ -1662,22 +1655,28 @@ public class JavaScriptLifter: Lifter {
                 w.emit("throw \(VALUE);")
 
             case .beginCodeString:
-                // This power series (2**n -1) is used to generate a valid escape sequence for nested template literals.
-                // Here n represents the nesting level.
-                let count = Int(pow(2, Double(codeStringNestingLevel))) - 1
-                let ESCAPE = String(repeating: "\\", count: count)
                 let V = w.declare(instr.output)
                 let LET = w.declarationKeyword(for: instr.output)
-                w.emit("\(LET) \(V) = \(ESCAPE)`")
+                w.emit("\(LET) \(V) = `")
                 w.enterNewBlock()
-                codeStringNestingLevel += 1
+
+                // Set a temporary output buffer so that we can escape the contents of the code
+                // string correctly.
+                w.pushTemporaryOutputBuffer(initialIndentionLevel: 0)
 
             case .endCodeString:
-                codeStringNestingLevel -= 1
+                w.emitPendingExpressions()
+
+                // Escape \, ` and ${ inside the code string. Use .literal so that the characters
+                // are matched also when they're followed by a combining character.
+                let code = w.popTemporaryOutputBuffer()
+                    .replacingOccurrences(of: "\\", with: "\\\\", options: .literal)
+                    .replacingOccurrences(of: "`", with: "\\`", options: .literal)
+                    .replacingOccurrences(of: "${", with: "\\${", options: .literal)
+                w.emit(code)
+
                 w.leaveCurrentBlock()
-                let count = Int(pow(2, Double(codeStringNestingLevel))) - 1
-                let ESCAPE = String(repeating: "\\", count: count)
-                w.emit("\(ESCAPE)`;")
+                w.emit("`;")
 
             case .beginBlockStatement:
                 let prefix = w.labelPrefix(for: instr.innerOutput)

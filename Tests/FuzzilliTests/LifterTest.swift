@@ -1766,6 +1766,118 @@ struct LifterTests {
         }
     }
 
+    @Test func testRegExpInCodeString() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let code = b.buildCodeString {
+                let regExp = b.loadRegExp("(a)\\1", RegExpFlags())
+                b.callMethod("test", on: regExp, withArgs: [b.loadString("aa")])
+                let innerCode = b.buildCodeString {
+                    let regExp = b.loadRegExp("(b)\\1", RegExpFlags())
+                    b.callMethod("test", on: regExp, withArgs: [b.loadString("bb")])
+                }
+                let eval = b.createNamedVariable(forBuiltin: "eval")
+                b.callFunction(eval, withArgs: [innerCode])
+            }
+            let eval = b.createNamedVariable(forBuiltin: "eval")
+            b.callFunction(eval, withArgs: [code])
+
+            let program = b.finalize()
+            let actual = fuzzer.lifter.lift(program)
+
+            // Each enclosing template literal consumes one level of escaping, so the
+            // backslash in the regexp needs to be escaped once per nesting level.
+            let expected = """
+                const v0 = `
+                    /(a)\\\\1/.test("aa");
+                    const v4 = \\`
+                        /(b)\\\\\\\\1/.test("bb");
+                    \\`;
+                    eval(v4);
+                `;
+                eval(v0);
+
+                """
+
+            #expect(actual == expected)
+        }
+    }
+
+    @Test func testTemplateStringInCodeString() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let code = b.buildCodeString {
+                let marker = b.callFunction(b.createNamedVariable(forBuiltin: "getMarker"))
+                b.createTemplateString(
+                    from: ["foo", "bar", "baz"], interpolating: [marker, marker])
+                let innerCode = b.buildCodeString {
+                    let marker = b.callFunction(b.createNamedVariable(forBuiltin: "getMarker"))
+                    b.createTemplateString(
+                        from: ["foo", "bar", "baz"], interpolating: [marker, marker])
+                }
+                let eval = b.createNamedVariable(forBuiltin: "eval")
+                b.callFunction(eval, withArgs: [innerCode])
+            }
+            let eval = b.createNamedVariable(forBuiltin: "eval")
+            b.callFunction(eval, withArgs: [code])
+
+            let program = b.finalize()
+            let actual = fuzzer.lifter.lift(program)
+
+            // The substitutions of the inner template strings must not be evaluated by the
+            // enclosing template literals, so "${" needs to be escaped once per nesting level.
+            let expected = """
+                const v0 = `
+                    const v2 = getMarker();
+                    \\`foo\\${v2}bar\\${v2}baz\\`;
+                    const v4 = \\`
+                        const v6 = getMarker();
+                        \\\\\\`foo\\\\\\${v6}bar\\\\\\${v6}baz\\\\\\`;
+                    \\`;
+                    eval(v4);
+                `;
+                eval(v0);
+
+                """
+
+            #expect(actual == expected)
+        }
+    }
+
+    @Test func testInlinedStringInCodeString() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            // The string is defined outside of the code string, but since it's a pure expression,
+            // it gets inlined into its use inside the code string and must be escaped there.
+            let str = b.loadString("a`b${c}\\n")
+            let code = b.buildCodeString {
+                let print = b.createNamedVariable(forBuiltin: "print")
+                b.callFunction(print, withArgs: [str])
+            }
+            let eval = b.createNamedVariable(forBuiltin: "eval")
+            b.callFunction(eval, withArgs: [code])
+
+            let program = b.finalize()
+            let actual = fuzzer.lifter.lift(program)
+
+            let expected = """
+                const v1 = `
+                    print("a\\`b\\${c}\\\\n");
+                `;
+                eval(v1);
+
+                """
+
+            #expect(actual == expected)
+        }
+    }
+
     @Test func testFunctionLifting() {
         let fuzzer = makeMockFuzzer()
         fuzzer.sync {
