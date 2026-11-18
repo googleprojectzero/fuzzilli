@@ -260,5 +260,5 @@ Every item in **Tier 1** and **Tier 2** MUST be numbered and use this 3-part str
 
 ## II. Interactive Walkthrough (For Interactive Sessions Only)
 
-- If running in an interactive session and there are Tier 1 or Tier 2 items, conclude the report by offering to walk through the items one by one with the user.
-- If the user accepts, present the first item with its concise example and proposed fix (or options if multiple approaches exist), apply the user's chosen resolution, and proceed item by item until all selected items are resolved.
+- If running in an interactive session and there are Tier 1 or Tier 2 items, conclude the report by offering to walk through them one by one, then end your turn.
+- If the user accepts, handle only one item per turn: after applying the user's chosen resolution for the current item (if any), present only the next item with its concise example and proposed fix (or options), then stop and end your turn (no further tool calls). Never assume or simulate the user's decision or start inspecting/editing subsequent items before the user responds.
