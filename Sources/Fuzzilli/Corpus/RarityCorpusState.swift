@@ -24,9 +24,18 @@ import Foundation
 /// - Each rare edge (seen fewer than `rareEdgeLimit` times) maps to the few seeds that track it, so a
 ///   count change only updates those seeds. An edge that reaches the limit has weight 0 for good and
 ///   is removed from the index.
-/// - Seeds with positive energy are maintained in an indexed max-heap (and a mirrored indexed
+/// - Seeds with positive energy are maintained in indexed max-heaps (and a mirrored indexed
 ///   min-heap when `maxSeeds` is set), so peeking min/max is O(1) and inserting, updating, or
 ///   removing any seed is O(log n).
+/// - Seeds containing a FuzzIL Wasm module (a `BeginWasmModule` instruction) are kept in their own
+///   max-heap: each pick first chooses the Wasm heap with probability
+///   `max(wasmShareOfActiveSeeds, minWasmPickProbability)` and then selects by energy within that
+///   heap. Wasm programs are inherently much larger in FuzzIL (type groups, signatures, typed
+///   constants, ...), so comparing their energy directly with JS programs would systematically
+///   starve Wasm due to the size penalty. Within a heap, the size penalty still compares like with
+///   like. Programs that only embed a raw Wasm binary (`RawWasmModule`, e.g. from
+///   `--wasm-opt-path`) or only use the JS Wasm API count as JS seeds: they are small in FuzzIL, so
+///   the size penalty does not affect them.
 /// - Seeds whose energy drops to 0.0 move into `zeroEnergySeeds` and are evicted in O(k) (O(1)
 ///   amortized per seed) at the next pick or when `maxSeeds` needs room.
 ///
@@ -36,6 +45,9 @@ final class RarityCorpusState {
         let program: Program
         let rareEdges: [UInt32]
         let id: Int
+        /// Whether the program contains a FuzzIL Wasm module (`BeginWasmModule`), see the class comment.
+        /// Decides which max-heap the seed is in.
+        let isWasm: Bool
         /// 1.0 per mutation round plus `splicingAgeIncrement` per selection as a splicing donor.
         fileprivate(set) var age: Double
         /// Up to date while the seed is in the heap. 0.0 if and only if it is not in the heap.
@@ -44,7 +56,7 @@ final class RarityCorpusState {
         fileprivate let sizeWeight: Double
         /// Cached `(age + 1.0)^ageExponent`, updated whenever `age` changes.
         fileprivate var ageWeight: Double
-        /// Position in `maxHeap`, or -1 if the seed is not in it.
+        /// Position in its max-heap (`wasmMaxHeap` or `jsMaxHeap`), or -1 if the seed is not in it.
         fileprivate var maxHeapIndex: Int32 = -1
         /// Position in `minHeap` (only when `maxSeeds != nil`), or -1 if the seed is not in it.
         fileprivate var minHeapIndex: Int32 = -1
@@ -62,6 +74,7 @@ final class RarityCorpusState {
             self.program = program
             self.rareEdges = rareEdges
             self.id = id
+            self.isWasm = program.code.contains { $0.op is BeginWasmModule }
             self.age = age
             self.sizeWeight = sizeWeight
             self.ageWeight = ageWeight
@@ -100,6 +113,10 @@ final class RarityCorpusState {
     /// full, `add` first evicts zero-energy seeds, then the seed with the lowest energy in O(log n)
     /// (or rejects the new seed without mutating corpus state if it has lower energy).
     let maxSeeds: Int?
+    /// Minimum probability with which a mutation or splicing pick is taken from the Wasm seeds
+    /// (as long as there are active Wasm seeds). If the share of Wasm seeds among active seeds is
+    /// larger, that share is used instead.
+    let minWasmPickProbability: Double
 
     /// Precomputed `1.0 / max(1, seen)^rarityExponent` for `seen < rareEdgeLimit`.
     private let rarityWeights: [Double]
@@ -108,9 +125,11 @@ final class RarityCorpusState {
     /// Total number of seeds ever added, used to give each seed a unique `id`.
     private var totalEntryCounter = 0
     private(set) var edgeSeenCount: [UInt8] = []
-    /// Seeds with positive energy, ordered for O(1) max peek and O(k) splicing sampling.
-    private var maxHeap = IndexedSeedHeap(isMax: true)
-    /// Mirror of `maxHeap` ordered for O(1) min peek, allocated only when `maxSeeds != nil`.
+    /// Seeds with positive energy, split by whether they contain a Wasm module, each ordered for
+    /// O(1) max peek and O(k) splicing sampling.
+    private var jsMaxHeap = IndexedSeedHeap(isMax: true)
+    private var wasmMaxHeap = IndexedSeedHeap(isMax: true)
+    /// Mirror of both max-heaps ordered for O(1) min peek, allocated only when `maxSeeds != nil`.
     private var minHeap: IndexedSeedHeap?
     /// Seeds in the corpus with 0.0 energy waiting for eviction.
     private var zeroEnergySeeds: [Seed] = []
@@ -121,7 +140,8 @@ final class RarityCorpusState {
 
     init(
         ageExponent: Double, sizeExponent: Double, rarityExponent: Double, rareEdgeLimit: Int,
-        splicingPoolSize: Int, splicingAgeIncrement: Double, maxSeeds: Int?
+        splicingPoolSize: Int, splicingAgeIncrement: Double, maxSeeds: Int?,
+        minWasmPickProbability: Double
     ) {
         if rareEdgeLimit < 1 || rareEdgeLimit >= Int(UInt8.max) {
             fatalError("rareEdgeLimit must be between 1 and \(UInt8.max - 1)")
@@ -144,6 +164,9 @@ final class RarityCorpusState {
         if let maxSeeds, maxSeeds < 1 {
             fatalError("maxSeeds must be at least 1")
         }
+        if !(0.0...1.0).contains(minWasmPickProbability) {
+            fatalError("minWasmPickProbability must be between 0.0 and 1.0")
+        }
         self.ageExponent = ageExponent
         self.sizeExponent = sizeExponent
         self.rarityExponent = rarityExponent
@@ -151,12 +174,14 @@ final class RarityCorpusState {
         self.splicingPoolSize = splicingPoolSize
         self.splicingAgeIncrement = splicingAgeIncrement
         self.maxSeeds = maxSeeds
+        self.minWasmPickProbability = minWasmPickProbability
         self.rarityWeights = (0..<rareEdgeLimit).map { seen in
             1.0 / Foundation.pow(Double(Swift.max(1, seen)), rarityExponent)
         }
         if let maxSeeds {
             seeds.reserveCapacity(maxSeeds)
-            maxHeap.reserveCapacity(maxSeeds)
+            jsMaxHeap.reserveCapacity(maxSeeds)
+            wasmMaxHeap.reserveCapacity(maxSeeds)
             var minH = IndexedSeedHeap(isMax: false)
             minH.reserveCapacity(maxSeeds)
             self.minHeap = minH
@@ -177,6 +202,26 @@ final class RarityCorpusState {
 
     func seed(at index: Int) -> Seed {
         return seeds[index]
+    }
+
+    /// Whether any seed has positive energy.
+    private var hasActiveSeeds: Bool {
+        return !jsMaxHeap.isEmpty || !wasmMaxHeap.isEmpty
+    }
+
+    /// Probability with which the next pick is taken from the Wasm seeds.
+    var wasmPickProbability: Double {
+        if wasmMaxHeap.isEmpty { return 0.0 }
+        if jsMaxHeap.isEmpty { return 1.0 }
+        let activeShare = Double(wasmMaxHeap.count) / Double(wasmMaxHeap.count + jsMaxHeap.count)
+        return Swift.max(activeShare, minWasmPickProbability)
+    }
+
+    /// Whether the next pick is taken from the Wasm seeds. The chosen max-heap is never empty if any
+    /// seed has positive energy.
+    private func pickWasm() -> Bool {
+        let p = wasmPickProbability
+        return p >= 1.0 || (p > 0.0 && probability(p))
     }
 
     /// Adds a program hitting `deterministicEdges` (and optionally `additionalEdges`).
@@ -215,7 +260,7 @@ final class RarityCorpusState {
             seed.energy = provisionalRarity / sizeWeight
 
             if !zeroEnergySeeds.isEmpty {
-                if !maxHeap.isEmpty || seed.energy > 0.0 {
+                if hasActiveSeeds || seed.energy > 0.0 {
                     removeAllZeroEnergySeeds()
                 } else {
                     // Corpus consists solely of zero-energy seeds and the new seed also has 0.0
@@ -227,6 +272,8 @@ final class RarityCorpusState {
             if size >= maxSeeds {
                 // Table is full of positive-energy seeds. Compare against the lowest-energy seed in
                 // O(1) before committing any edge count mutations.
+                // Note: eviction compares energies across the Wasm and JS classes, so the minimum Wasm
+                // share only applies to picks, not to which seeds are kept when the table is full.
                 guard let victim = minHeap!.top, victim < seed else {
                     seed.energy = 0.0
                     return (seed, [seed])
@@ -272,7 +319,7 @@ final class RarityCorpusState {
     func pickForMutating() -> Seed {
         assert(!seeds.isEmpty)
         evictZeroEnergySeeds()
-        guard let seed = maxHeap.top else {
+        guard let seed = pickWasm() ? wasmMaxHeap.top : jsMaxHeap.top else {
             let seed = seeds.randomElement()!
             incrementAge(of: seed, by: 1.0)
             return seed
@@ -289,7 +336,8 @@ final class RarityCorpusState {
         evictZeroEnergySeeds()
         // Computed in a closure so that the pool array is released before the heap is modified.
         let donor: Seed = {
-            let pool = maxHeap.isEmpty ? seeds : maxHeap.elements
+            let pool =
+                hasActiveSeeds ? (pickWasm() ? wasmMaxHeap.elements : jsMaxHeap.elements) : seeds
             return pool.randomSample(count: splicingPoolSize).max()!
         }()
         // Splicing and mutation share `age` as a unified usage counter so seeds heavily used
@@ -323,7 +371,8 @@ final class RarityCorpusState {
             seed.corpusIndex = -1
             seed.zeroEnergyIndex = -1
         }
-        maxHeap.removeAll()
+        jsMaxHeap.removeAll()
+        wasmMaxHeap.removeAll()
         minHeap?.removeAll()
         zeroEnergySeeds.removeAll(keepingCapacity: true)
         trackers.removeAll()
@@ -401,7 +450,8 @@ final class RarityCorpusState {
             if seed.maxHeapIndex >= 0 {
                 inHeap += 1
                 let maxIdx = Int(seed.maxHeapIndex)
-                if maxIdx >= maxHeap.count || maxHeap.elements[maxIdx] !== seed {
+                let classHeap = seed.isWasm ? wasmMaxHeap : jsMaxHeap
+                if maxIdx >= classHeap.count || classHeap.elements[maxIdx] !== seed {
                     return "seed \(seed.id) has a wrong maxHeapIndex"
                 }
                 if let minHeap {
@@ -424,7 +474,7 @@ final class RarityCorpusState {
                 inZeroEnergy += 1
                 if seed.minHeapIndex != -1 {
                     return
-                        "seed \(seed.id) is not in maxHeap but has minHeapIndex \(seed.minHeapIndex)"
+                        "seed \(seed.id) is not in a max-heap but has minHeapIndex \(seed.minHeapIndex)"
                 }
                 let zeroIdx = Int(seed.zeroEnergyIndex)
                 if zeroIdx < 0 || zeroIdx >= zeroEnergySeeds.count
@@ -446,8 +496,14 @@ final class RarityCorpusState {
         if let maxSeeds, seeds.count > maxSeeds {
             return "\(seeds.count) seeds, more than maxSeeds (\(maxSeeds))"
         }
-        if inHeap != maxHeap.count {
-            return "\(maxHeap.count) seeds in maxHeap, \(inHeap) seeds marked as in maxHeap"
+        let maxHeapCount = jsMaxHeap.count + wasmMaxHeap.count
+        if inHeap != maxHeapCount {
+            return "\(maxHeapCount) seeds in the max-heaps, \(inHeap) seeds marked as in a max-heap"
+        }
+        if jsMaxHeap.elements.contains(where: { $0.isWasm })
+            || wasmMaxHeap.elements.contains(where: { !$0.isWasm })
+        {
+            return "a seed is in the max-heap of the wrong class"
         }
         if let minHeap, inHeap != minHeap.count {
             return "\(minHeap.count) seeds in minHeap, \(inHeap) seeds marked as in minHeap"
@@ -456,8 +512,11 @@ final class RarityCorpusState {
             return
                 "zeroEnergySeeds has \(zeroEnergySeeds.count) seeds, expected \(inZeroEnergy)"
         }
-        if let error = maxHeap.checkHeapProperty() {
-            return "maxHeap: \(error)"
+        if let error = jsMaxHeap.checkHeapProperty() {
+            return "jsMaxHeap: \(error)"
+        }
+        if let error = wasmMaxHeap.checkHeapProperty() {
+            return "wasmMaxHeap: \(error)"
         }
         if let error = minHeap?.checkHeapProperty() {
             return "minHeap: \(error)"
@@ -564,18 +623,27 @@ final class RarityCorpusState {
         }
     }
 
+    /// Applies `body` to the max-heap of the seed's class (in place, without copying the heap).
+    private func withMaxHeap(of seed: Seed, _ body: (inout IndexedSeedHeap) -> Void) {
+        if seed.isWasm {
+            body(&wasmMaxHeap)
+        } else {
+            body(&jsMaxHeap)
+        }
+    }
+
     private func insertIntoHeaps(_ seed: Seed) {
-        maxHeap.insert(seed)
+        withMaxHeap(of: seed) { $0.insert(seed) }
         minHeap?.insert(seed)
     }
 
     private func updateInHeaps(_ seed: Seed) {
-        maxHeap.update(seed)
+        withMaxHeap(of: seed) { $0.update(seed) }
         minHeap?.update(seed)
     }
 
     private func removeFromHeaps(_ seed: Seed) {
-        maxHeap.remove(seed)
+        withMaxHeap(of: seed) { $0.remove(seed) }
         minHeap?.remove(seed)
     }
 
@@ -632,7 +700,7 @@ final class RarityCorpusState {
     /// A seed with 0.0 energy can never be scheduled again, so it is evicted from RAM. The corpus must
     /// never become empty, so if no seed has positive energy, all seeds are kept.
     private func evictZeroEnergySeeds() {
-        guard !maxHeap.isEmpty else { return }
+        guard hasActiveSeeds else { return }
         removeAllZeroEnergySeeds()
     }
 

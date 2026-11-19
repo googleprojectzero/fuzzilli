@@ -29,7 +29,9 @@ public class RarityCorpus: ComponentBase, Collection, Corpus {
     /// `rareEdgeLimit` is the number of times an edge can be seen across corpus seeds before its rarity
     /// weight drops to 0. `maxSeeds`, if set, is the size of the seed table, allocated at startup. When
     /// the table is full, adding a seed first evicts the zero-energy seeds, then the seed with the
-    /// lowest energy, which can be the new seed.
+    /// lowest energy, which can be the new seed. Seeds containing a Wasm module are scheduled
+    /// separately from JS-only seeds, with at least `minWasmPickProbability` of the picks going to
+    /// Wasm seeds as long as there are any with positive energy (see `RarityCorpusState`).
     public init(
         ageExponent: Double = 1.5,
         sizeExponent: Double = 2.0,
@@ -37,13 +39,15 @@ public class RarityCorpus: ComponentBase, Collection, Corpus {
         rareEdgeLimit: Int = 8,
         splicingPoolSize: Int = 3,
         splicingAgeIncrement: Double = 0.2,
+        minWasmPickProbability: Double = 0.3,
         covEvaluator: ProgramCoverageEvaluator,
         maxSeeds: Int? = nil
     ) {
         self.state = RarityCorpusState(
             ageExponent: ageExponent, sizeExponent: sizeExponent, rarityExponent: rarityExponent,
             rareEdgeLimit: rareEdgeLimit, splicingPoolSize: splicingPoolSize,
-            splicingAgeIncrement: splicingAgeIncrement, maxSeeds: maxSeeds)
+            splicingAgeIncrement: splicingAgeIncrement, maxSeeds: maxSeeds,
+            minWasmPickProbability: minWasmPickProbability)
         self.covEvaluator = covEvaluator
 
         super.init(name: "RarityCorpus")
@@ -128,6 +132,11 @@ public class RarityCorpus: ComponentBase, Collection, Corpus {
 
     func edgeCount(for edge: UInt32) -> Int {
         return state.edgeCount(for: edge)
+    }
+
+    /// Probability with which the next pick is taken from the Wasm seeds.
+    var wasmPickProbability: Double {
+        return state.wasmPickProbability
     }
 
     /// For tests: describes the first difference between the incremental state and a full

@@ -32,6 +32,25 @@ import Testing
         return b.finalize()
     }
 
+    /// A Wasm program with `extraInstrs` additional Wasm instructions, so that it is much larger
+    /// than the single-instruction JS programs from `makeProgram`.
+    private func makeWasmProgram(for fuzzer: Fuzzer, value: Int32, extraInstrs: Int = 20)
+        -> Program
+    {
+        let b = fuzzer.makeBuilder()
+        let module = b.buildWasmModule { wasmModule in
+            wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                var acc = function.consti32(value)
+                for _ in 0..<extraInstrs {
+                    acc = function.wasmi32BinOp(acc, acc, binOpKind: .Add)
+                }
+                return [acc]
+            }
+        }
+        b.callMethod(module.getExportedMethod(at: 0), on: module.loadExports())
+        return b.finalize()
+    }
+
     private func makeCorpus(
         ageExponent: Double = 1.5,
         sizeExponent: Double = 2.0,
@@ -39,6 +58,7 @@ import Testing
         rareEdgeLimit: Int = 8,
         splicingPoolSize: Int = 3,
         splicingAgeIncrement: Double = 0.2,
+        minWasmPickProbability: Double = 0.3,
         maxSeeds: Int? = nil
     ) -> RarityCorpus {
         return RarityCorpus(
@@ -48,6 +68,7 @@ import Testing
             rareEdgeLimit: rareEdgeLimit,
             splicingPoolSize: splicingPoolSize,
             splicingAgeIncrement: splicingAgeIncrement,
+            minWasmPickProbability: minWasmPickProbability,
             covEvaluator: ProgramCoverageEvaluator(runner: MockScriptRunner()),
             maxSeeds: maxSeeds
         )
@@ -306,6 +327,33 @@ import Testing
         }
     }
 
+    @Test func testFastStateSynchronizationRestoresWasmClasses() throws {
+        let config = Configuration(logLevel: .error, isWasmEnabled: true)
+        let parentCorpus = makeCorpus()
+        let parentFuzzer = makeMockFuzzer(config: config, corpus: parentCorpus)
+        let childCorpus = makeCorpus()
+        let childFuzzer = makeMockFuzzer(config: config, corpus: childCorpus)
+
+        try parentFuzzer.sync {
+            parentCorpus.addInternal(
+                makeWasmProgram(for: parentFuzzer, value: 1), allDeterministicEdges: [10])
+            parentCorpus.addInternal(
+                makeProgram(for: parentFuzzer, intVal: 1), allDeterministicEdges: [20])
+            let stateData = try parentCorpus.exportState()
+
+            try childFuzzer.sync {
+                // A Wasm seed that the import must replace.
+                childCorpus.addInternal(
+                    makeWasmProgram(for: childFuzzer, value: 2), allDeterministicEdges: [30])
+                try childCorpus.importState(stateData)
+
+                // One Wasm and one JS seed: share 0.5 (0.67 if the old Wasm seed survived).
+                #expect(childCorpus.wasmPickProbability == 0.5)
+                #expect(childCorpus.checkConsistency() == nil)
+            }
+        }
+    }
+
     @Test func testHeapEntryTieBreakingByAgeSizeAndIndex() {
         let corpus = makeCorpus(ageExponent: 2.0)
         let fuzzer = makeMockFuzzer(corpus: corpus)
@@ -516,9 +564,11 @@ import Testing
         }
     }
 
-    @Test func testIncrementalStateMatchesFullRecomputation() {
+    @Test(arguments: [false, true])
+    func testIncrementalStateMatchesFullRecomputation(withWasmSeeds: Bool) {
         let corpus = makeCorpus(rareEdgeLimit: 4, splicingPoolSize: 2, maxSeeds: 10)
-        let fuzzer = makeMockFuzzer(corpus: corpus)
+        let config = Configuration(logLevel: .error, isWasmEnabled: withWasmSeeds)
+        let fuzzer = makeMockFuzzer(config: config, corpus: corpus)
         var rng = SystemRandomNumberGenerator()
 
         fuzzer.sync {
@@ -528,8 +578,12 @@ import Testing
                     // Edges from a small range so that many edges saturate.
                     let numEdges = Int.random(in: 1...6, using: &rng)
                     let edges = (0..<numEdges).map { _ in UInt32.random(in: 1...60, using: &rng) }
-                    let program = makeProgramOfSize(
-                        for: fuzzer, count: Int.random(in: 1...5, using: &rng))
+                    let program =
+                        withWasmSeeds && Int.random(in: 0..<3, using: &rng) == 0
+                        ? makeWasmProgram(
+                            for: fuzzer, value: Int32(i),
+                            extraInstrs: Int.random(in: 0...5, using: &rng))
+                        : makeProgramOfSize(for: fuzzer, count: Int.random(in: 1...5, using: &rng))
                     corpus.addInternal(
                         program, allDeterministicEdges: edges + edges.map { $0 + 30 })
                 case 4..<7:
@@ -544,6 +598,126 @@ import Testing
                     return
                 }
             }
+        }
+    }
+
+    @Test func testWasmPickProbabilityIsZeroWithoutWasmSeeds() {
+        let corpus = makeCorpus()
+        let fuzzer = makeMockFuzzer(corpus: corpus)
+        fuzzer.sync {
+            for i in 0..<5 {
+                corpus.addInternal(
+                    makeProgram(for: fuzzer, intVal: Int64(i)),
+                    allDeterministicEdges: [UInt32(100 + i)])
+            }
+            #expect(corpus.wasmPickProbability == 0.0)
+        }
+    }
+
+    @Test func testWasmPickProbabilityUsesFloorOrActiveShare() {
+        let config = Configuration(logLevel: .error, isWasmEnabled: true)
+        for (numWasm, numJS, floor, expected) in [
+            (1, 9, 0.3, 0.3),  // Wasm share 10% < floor -> floor.
+            (6, 4, 0.3, 0.6),  // Wasm share 60% > floor -> share.
+            (1, 9, 0.0, 0.1),  // No floor -> proportional to the active corpus.
+            (2, 0, 0.3, 1.0),  // Only Wasm seeds.
+        ] {
+            let corpus = makeCorpus(minWasmPickProbability: floor)
+            let fuzzer = makeMockFuzzer(config: config, corpus: corpus)
+            fuzzer.sync {
+                var edge: UInt32 = 100
+                for i in 0..<numWasm {
+                    corpus.addInternal(
+                        makeWasmProgram(for: fuzzer, value: Int32(i)), allDeterministicEdges: [edge]
+                    )
+                    edge += 1
+                }
+                for i in 0..<numJS {
+                    corpus.addInternal(
+                        makeProgram(for: fuzzer, intVal: Int64(i)), allDeterministicEdges: [edge])
+                    edge += 1
+                }
+                #expect(corpus.wasmPickProbability == expected)
+            }
+        }
+    }
+
+    @Test func testLargeWasmSeedGetsMinimumShareOfPicks() {
+        let config = Configuration(logLevel: .error, isWasmEnabled: true)
+        let corpus = makeCorpus(minWasmPickProbability: 0.3)
+        let fuzzer = makeMockFuzzer(config: config, corpus: corpus)
+        fuzzer.sync {
+            // One large Wasm seed and nine single-instruction JS seeds with equally rare edges.
+            // Without class-based scheduling, the size penalty would make the Wasm seed lose
+            // against all JS seeds.
+            let wasmProg = makeWasmProgram(for: fuzzer, value: 1, extraInstrs: 40)
+            corpus.addInternal(wasmProg, allDeterministicEdges: [1])
+            for i in 0..<9 {
+                corpus.addInternal(
+                    makeProgram(for: fuzzer, intVal: Int64(i)),
+                    allDeterministicEdges: [UInt32(10 + i)])
+            }
+
+            let n = 2000
+            var mutWasm = 0
+            var spliceWasm = 0
+            for _ in 0..<n {
+                if corpus.randomElementForMutating() == wasmProg { mutWasm += 1 }
+                if corpus.randomElementForSplicing() == wasmProg { spliceWasm += 1 }
+            }
+            // Expected share 0.3, binomial stddev ~0.01.
+            #expect(abs(Double(mutWasm) / Double(n) - 0.3) < 0.06)
+            #expect(abs(Double(spliceWasm) / Double(n) - 0.3) < 0.06)
+        }
+    }
+
+    @Test func testEnergyOrderingIsKeptWithinWasmClass() {
+        let config = Configuration(logLevel: .error, isWasmEnabled: true)
+        let corpus = makeCorpus(minWasmPickProbability: 1.0)
+        let fuzzer = makeMockFuzzer(config: config, corpus: corpus)
+        fuzzer.sync {
+            // With minWasmPickProbability = 1.0, all picks are Wasm picks. Among the Wasm seeds,
+            // the smaller one (same rarity) has higher energy and must be picked first.
+            let small = makeWasmProgram(for: fuzzer, value: 1, extraInstrs: 1)
+            let large = makeWasmProgram(for: fuzzer, value: 2, extraInstrs: 60)
+            corpus.addInternal(large, allDeterministicEdges: [1])
+            corpus.addInternal(small, allDeterministicEdges: [2])
+            let jsProg = makeProgram(for: fuzzer, intVal: 0)
+            corpus.addInternal(jsProg, allDeterministicEdges: [3])
+            #expect(corpus.randomElementForMutating() == small)
+            for _ in 0..<20 {
+                #expect(corpus.randomElementForMutating() != jsProg)
+            }
+            #expect(corpus.checkConsistency() == nil)
+        }
+    }
+
+    @Test func testWasmPickProbabilityDropsToZeroWhenWasmSeedsAreExhausted() {
+        let config = Configuration(logLevel: .error, isWasmEnabled: true)
+        // With rareEdgeLimit 2, an edge is no longer rare once a second seed hits it.
+        let corpus = makeCorpus(rareEdgeLimit: 2, minWasmPickProbability: 0.3)
+        let fuzzer = makeMockFuzzer(config: config, corpus: corpus)
+        fuzzer.sync {
+            let wasmProg = makeWasmProgram(for: fuzzer, value: 1)
+            corpus.addInternal(wasmProg, allDeterministicEdges: [1])
+            for i in 0..<3 {
+                corpus.addInternal(
+                    makeProgram(for: fuzzer, intVal: Int64(i)),
+                    allDeterministicEdges: [UInt32(10 + i)])
+            }
+            // Active Wasm share is 1/4, so the minimum share applies.
+            #expect(corpus.wasmPickProbability == 0.3)
+
+            // A JS seed that also hits edge 1 saturates the Wasm seed's only rare edge, dropping
+            // its energy to 0. From then on, all picks must come from the JS seeds.
+            corpus.addInternal(
+                makeProgram(for: fuzzer, intVal: 3), allDeterministicEdges: [1, 20])
+            #expect(corpus.wasmPickProbability == 0.0)
+            for _ in 0..<20 {
+                #expect(corpus.randomElementForMutating() != wasmProg)
+                #expect(corpus.randomElementForSplicing() != wasmProg)
+            }
+            #expect(corpus.checkConsistency() == nil)
         }
     }
 }

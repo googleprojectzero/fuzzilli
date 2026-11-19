@@ -62,6 +62,9 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
             --rareEdgeLimit=n            : Maximum number of corpus seeds that can hit an edge before it is no longer considered rare (default: 8).
             --rarity-splicing-pool-size=n : Number of random non-zero-energy seeds sampled when selecting a program for splicing in the Rarity Corpus (default: 3).
             --rarity-splicing-age-increment=x : Age increment added to a seed each time it is selected as a splicing donor in the Rarity Corpus (default: 0.2).
+            --rarity-min-wasm-pick-probability=x : Minimum probability with which the Rarity Corpus picks a seed containing a Wasm module for mutation
+                                           or splicing (if any exist). If Wasm seeds make up a larger share of the active corpus, that share is
+                                           used instead (default: 0.3).
             --rarityMaxSeeds=n           : Size of the Rarity Corpus seed table, allocated at startup. When the table is full, adding a seed first
                                            evicts the seeds with zero energy, then if needed the seed with the lowest energy (default: unlimited).
             --consecutiveMutations=n     : Perform this many consecutive mutations on each sample (default: 5).
@@ -212,6 +215,7 @@ let rareEdgeLimit = args.int(for: "--rareEdgeLimit") ?? 8
 let raritySplicingPoolSize = args.int(for: "--rarity-splicing-pool-size") ?? 3
 let raritySplicingAgeIncrement = args.double(for: "--rarity-splicing-age-increment") ?? 0.2
 let rarityMaxSeeds = args.int(for: "--rarityMaxSeeds")
+let rarityMinWasmPickProbability = args.double(for: "--rarity-min-wasm-pick-probability") ?? 0.3
 let markovDropoutRate = args.double(for: "--markovDropoutRate") ?? 0.10
 let consecutiveMutations = args.int(for: "--consecutiveMutations") ?? 5
 let corpusGenerationIterations = args.int(for: "--corpusGenerationIterations") ?? 100
@@ -449,6 +453,12 @@ if corpusName != "rarity" && args.has("--rarity-splicing-pool-size") {
 }
 if corpusName != "rarity" && args.has("--rarity-splicing-age-increment") {
     configError("--rarity-splicing-age-increment is only compatible with the rarity corpus")
+}
+if corpusName != "rarity" && args.has("--rarity-min-wasm-pick-probability") {
+    configError("--rarity-min-wasm-pick-probability is only compatible with the rarity corpus")
+}
+if !(0.0...1.0).contains(rarityMinWasmPickProbability) {
+    configError("--rarity-min-wasm-pick-probability must be between 0.0 and 1.0")
 }
 if corpusName != "rarity" && args.has("--rarityMaxSeeds") {
     configError("--rarityMaxSeeds is only compatible with the rarity corpus")
@@ -896,6 +906,7 @@ func makeFuzzer(with configuration: Configuration) -> Fuzzer {
             rarityExponent: rarityExponent, rareEdgeLimit: rareEdgeLimit,
             splicingPoolSize: raritySplicingPoolSize,
             splicingAgeIncrement: raritySplicingAgeIncrement,
+            minWasmPickProbability: rarityMinWasmPickProbability,
             covEvaluator: evaluator as ProgramCoverageEvaluator,
             maxSeeds: rarityMaxSeeds)
     default:
