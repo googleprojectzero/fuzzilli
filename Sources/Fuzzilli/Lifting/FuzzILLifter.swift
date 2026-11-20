@@ -923,6 +923,14 @@ public class FuzzILLifter: Lifter {
             w.decreaseIndentionLevel()
             w.emit("EndCodeString")
 
+        case .beginRealmCodeString:
+            w.emit("\(output()) <- BeginRealmCodeString")
+            w.increaseIndentionLevel()
+
+        case .endRealmCodeString:
+            w.decreaseIndentionLevel()
+            w.emit("EndRealmCodeString")
+
         case .beginBlockStatement:
             w.emit("BeginBlockStatement  -> \(innerOutput())")
             w.increaseIndentionLevel()

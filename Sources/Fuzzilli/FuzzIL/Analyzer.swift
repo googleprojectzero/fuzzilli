@@ -176,7 +176,7 @@ struct ContextAnalyzer: Analyzer {
     mutating func analyze(_ instr: Instruction) {
         if instr.isBlockEnd {
             contextStack.pop()
-            if instr.op is EndWorkerFunction {
+            if instr.op is EndWorkerFunction || instr.op is EndRealmCodeString {
                 assert(separateGlobalScopeDepth > 0)
                 separateGlobalScopeDepth -= 1
             }
@@ -214,7 +214,7 @@ struct ContextAnalyzer: Analyzer {
             }
             contextStack.push(newContext)
 
-            if instr.op is BeginWorkerFunction {
+            if instr.op is BeginWorkerFunction || instr.op is BeginRealmCodeString {
                 separateGlobalScopeDepth += 1
             }
         }

@@ -33,6 +33,7 @@ public struct Context: OptionSet, Hashable, CaseIterable {
         .bundle,
         .moduleTopLevel,
         .workerFunction,
+        .realmCode,
     ]
 
     public let rawValue: UInt32
@@ -82,6 +83,8 @@ public struct Context: OptionSet, Hashable, CaseIterable {
     public static let moduleTopLevel = Context(rawValue: 1 << 16)
     // Inside a worker function definition.
     public static let workerFunction = Context(rawValue: 1 << 17)
+    // Inside a realm code string.
+    public static let realmCode = Context(rawValue: 1 << 18)
 
     public static let empty = Context([])
 
@@ -143,6 +146,9 @@ extension Context: CustomStringConvertible {
         }
         if self.contains(.wasmTypeGroup) {
             strings.append(".wasmTypeGroup")
+        }
+        if self.contains(.realmCode) {
+            strings.append(".realmCode")
         }
         return strings.count > 0 ? strings.joined(separator: " | ") : ".empty"
     }

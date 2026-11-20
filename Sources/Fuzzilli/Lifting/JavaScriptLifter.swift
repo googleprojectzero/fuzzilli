@@ -1654,7 +1654,8 @@ public class JavaScriptLifter: Lifter {
                 let VALUE = input(0)
                 w.emit("throw \(VALUE);")
 
-            case .beginCodeString:
+            case .beginCodeString,
+                .beginRealmCodeString:
                 let V = w.declare(instr.output)
                 let LET = w.declarationKeyword(for: instr.output)
                 w.emit("\(LET) \(V) = `")
@@ -1664,7 +1665,8 @@ public class JavaScriptLifter: Lifter {
                 // string correctly.
                 w.pushTemporaryOutputBuffer(initialIndentionLevel: 0)
 
-            case .endCodeString:
+            case .endCodeString,
+                .endRealmCodeString:
                 w.emitPendingExpressions()
 
                 // Escape \, ` and ${ inside the code string. Use .literal so that the characters

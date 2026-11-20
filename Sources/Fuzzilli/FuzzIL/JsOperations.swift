@@ -2898,6 +2898,25 @@ final class EndCodeString: JsOperation {
     }
 }
 
+/// Generates a block of instructions, which is lifted to a string literal, that is a suitable as an argument to Realm.eval().
+/// The code string doesn't access variables declared outside of it.
+final class BeginRealmCodeString: JsOperation {
+    override var opcode: Opcode { .beginRealmCodeString(self) }
+
+    init() {
+        super.init(
+            numOutputs: 1, attributes: [.isBlockStart], contextOpened: [.javascript, .realmCode])
+    }
+}
+
+final class EndRealmCodeString: JsOperation {
+    override var opcode: Opcode { .endRealmCodeString(self) }
+
+    init() {
+        super.init(attributes: [.isBlockEnd])
+    }
+}
+
 /// Generates a block of instructions, which is lifted to a block statement.
 final class BeginBlockStatement: JsOperation {
     override var opcode: Opcode { .beginBlockStatement(self) }

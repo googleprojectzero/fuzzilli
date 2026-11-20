@@ -855,6 +855,12 @@ message BeginCodeString {
 message EndCodeString {
 }
 
+message BeginRealmCodeString {
+}
+
+message EndRealmCodeString {
+}
+
 message BeginBlockStatement {
 }
 

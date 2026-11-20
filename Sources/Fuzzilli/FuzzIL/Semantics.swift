@@ -221,6 +221,8 @@ extension Operation {
             return endOp is EndTryCatchFinally
         case .beginCodeString:
             return endOp is EndCodeString
+        case .beginRealmCodeString:
+            return endOp is EndRealmCodeString
         case .beginBlockStatement:
             return endOp is EndBlockStatement
         case .beginBundleScript:

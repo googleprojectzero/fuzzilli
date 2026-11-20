@@ -87,6 +87,9 @@ public let v8Profile = Profile(
         (V8InterceptorObjectGenerator, 5),
         (V8AccessCheckedObjectGenerator, 5),
         (V8SetAccessPolicyGenerator, 5),
+        (RealmEvalGenerator, 5),
+        (RealmGenerator, 1),
+        (RealmCodeStringGenerator, 1),
     ],
 
     additionalProgramTemplates: WeightedList<ProgramTemplate>([
@@ -119,13 +122,15 @@ public let v8Profile = Profile(
         "isOneByteString": .function([.plain(.jsString)] => .boolean),
         "createExternalizableString": .function([.plain(.jsString)] => .jsString),
         "createExternalizableTwoByteString": .function([.plain(.jsString)] => .jsString),
+        "Realm": .jsD8Realm,
     ],
 
     additionalObjectGroups: [
         jsD8, jsD8Test, jsD8FastCAPI, gcOptions,
-        jsD8AccessCheckedObject,
+        jsD8AccessCheckedObject, jsD8Realm,
         .jsWorkers, .jsWorkerPrototype,
         .jsWorkerConstructors,
+        jsRealmObject,
     ],
 
     additionalEnumerations: [.gcTypeEnum, .gcExecutionEnum, .jsD8AccessPolicyEnum],

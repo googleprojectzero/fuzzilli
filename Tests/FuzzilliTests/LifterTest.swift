@@ -1878,6 +1878,35 @@ struct LifterTests {
         }
     }
 
+    @Test func testRealmCodeStringLifting() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let realmBuiltin = b.createNamedVariable(forBuiltin: "Realm")
+            let realm = b.callMethod("create", on: realmBuiltin)
+            let code = b.buildRealmCodeString {
+                let regExp = b.loadRegExp("(a)\\1", RegExpFlags())
+                b.callMethod("test", on: regExp, withArgs: [b.loadString("aa")])
+            }
+            b.callMethod("eval", on: realmBuiltin, withArgs: [realm, code])
+
+            let program = b.finalize()
+            let actual = fuzzer.lifter.lift(program)
+
+            let expected = """
+                const v1 = Realm.create();
+                const v2 = `
+                    /(a)\\\\1/.test("aa");
+                `;
+                Realm.eval(v1, v2);
+
+                """
+
+            #expect(actual == expected)
+        }
+    }
+
     @Test func testFunctionLifting() {
         let fuzzer = makeMockFuzzer()
         fuzzer.sync {

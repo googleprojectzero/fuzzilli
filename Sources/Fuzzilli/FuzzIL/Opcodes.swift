@@ -418,4 +418,6 @@ enum Opcode {
     case wasmArrayInitElem(WasmArrayInitElem)
     case wasmArrayNew(WasmArrayNew)
     case wasmSimdShuffle(WasmSimdShuffle)
+    case beginRealmCodeString(BeginRealmCodeString)
+    case endRealmCodeString(EndRealmCodeString)
 }

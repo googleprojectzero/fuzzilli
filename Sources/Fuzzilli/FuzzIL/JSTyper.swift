@@ -1612,6 +1612,8 @@ public struct JSTyper: Analyzer {
                 .constructor(inferSubroutineParameterList(of: op, at: instr.index) => .jsAnything))
         case .beginCodeString:
             set(instr.output, .jsString)
+        case .beginRealmCodeString:
+            set(instr.output, .realmCodeString)
         case .beginClassDefinition(let op):
             // The empty object type.
             var superType = ILType.object()
@@ -1732,7 +1734,8 @@ public struct JSTyper: Analyzer {
         case .beginWhileLoopBody,
             .beginForLoop,
             .beginRepeatLoop,
-            .beginCodeString:
+            .beginCodeString,
+            .beginRealmCodeString:
             state.startGroupOfConditionallyExecutingBlocks()
             // Push an empty state representing the case when the loop body (or code string) is not executed at all
             state.enterConditionallyExecutingBlock(typeChanges: &typeChanges)
@@ -1740,7 +1743,8 @@ public struct JSTyper: Analyzer {
             state.enterConditionallyExecutingBlock(typeChanges: &typeChanges)
         case .endWhileLoop,
             .endRepeatLoop,
-            .endCodeString:
+            .endCodeString,
+            .endRealmCodeString:
             state.endGroupOfConditionallyExecutingBlocks(typeChanges: &typeChanges)
         case .beginObjectLiteralMethod,
             .beginObjectLiteralComputedMethod,

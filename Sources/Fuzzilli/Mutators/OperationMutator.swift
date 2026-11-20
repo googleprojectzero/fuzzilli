@@ -827,6 +827,8 @@ public class OperationMutator: BaseInstructionMutator {
             .throwException(_),
             .beginCodeString(_),
             .endCodeString(_),
+            .beginRealmCodeString(_),
+            .endRealmCodeString(_),
             .beginBlockStatement(_),
             .endBlockStatement(_),
             .blockBreak(_),

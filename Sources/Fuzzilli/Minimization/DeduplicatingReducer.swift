@@ -48,15 +48,16 @@ struct DeduplicatingReducer: Reducer {
                 for builtin in visibleBuiltins.pop() {
                     variableForName.removeValue(forKey: builtin)
                 }
-                if instr.op is EndWorkerFunction {
+                if instr.op is EndWorkerFunction || instr.op is EndRealmCodeString {
                     assert(visibleBuiltins.isEmpty && variableForName.isEmpty)
                     (visibleBuiltins, variableForName) = outerScopes.pop()
                 }
             }
             if instr.isBlockStart {
-                // Worker functions are serialized as source strings and executed in an isolated
-                // Worker thread, so they do not share lexical scope with the enclosing script.
-                if instr.op is BeginWorkerFunction {
+                // Worker functions and realm code strings don't share the lexical scope of the
+                // enclosing script: worker functions are serialized and executed in a separate
+                // Worker thread, and realm code strings are evaluated in another realm.
+                if instr.op is BeginWorkerFunction || instr.op is BeginRealmCodeString {
                     outerScopes.push((visibleBuiltins, variableForName))
                     visibleBuiltins = Stack()
                     variableForName = [:]

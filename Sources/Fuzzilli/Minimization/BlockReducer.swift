@@ -86,7 +86,8 @@ struct BlockReducer: Reducer {
                 .beginConstructor:
                 reduceFunctionOrConstructor(group, with: helper)
 
-            case .beginCodeString:
+            case .beginCodeString,
+                .beginRealmCodeString:
                 reduceCodeString(group, with: helper)
 
             case .beginWasmFunction,
@@ -728,8 +729,12 @@ struct BlockReducer: Reducer {
     }
 
     private func reduceCodeString(_ codestring: BlockGroup, with helper: MinimizationHelper) {
-        assert(helper.code[codestring.head].op is BeginCodeString)
-        assert(helper.code[codestring.tail].op is EndCodeString)
+        assert(
+            helper.code[codestring.head].op is BeginCodeString
+                || helper.code[codestring.head].op is BeginRealmCodeString)
+        assert(
+            helper.code[codestring.tail].op is EndCodeString
+                || helper.code[codestring.tail].op is EndRealmCodeString)
 
         // To remove CodeStrings, we replace the BeginCodeString with a LoadString operation and the EndCodeString with a Nop.
         // This way, the code inside the CodeString will execute directly and any following `eval()` call on that CodeString

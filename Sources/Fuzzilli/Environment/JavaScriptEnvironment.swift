@@ -539,6 +539,7 @@ public class JavaScriptEnvironment: ComponentBase {
         registerObjectGroup(.jsIntlSegmenterConstructor)
         registerObjectGroup(.jsIntlSegmenterPrototype)
         registerObjectGroup(.jsIntlSegmenterSegments)
+        registerObjectGroup(.realmCodeString)
 
         for group in additionalObjectGroups {
             registerObjectGroup(group)
@@ -2129,6 +2130,9 @@ extension ILType {
             "timeZoneId", "instant", "plainDateTimeISO", "zonedDateTimeISO", "plainDateISO",
             "plainTimeISO",
         ])
+
+    // Code which can be evaluated in a realm
+    public static let realmCodeString = object(ofGroup: "RealmCodeString")
 }
 
 extension ObjectGroup {
@@ -4384,6 +4388,10 @@ extension ObjectGroup {
     // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat/DateTimeFormat#parameters
     fileprivate static let jsTemporalToLocaleStringSettings = ILType.jsAnything
     fileprivate static let jsTemporalZonedOptions = ILType.jsAnything
+
+    public static let realmCodeString = ObjectGroup(
+        name:
+            "RealmCodeString", instanceType: .realmCodeString, properties: [:], methods: [:])
 }
 
 extension OptionsBag {

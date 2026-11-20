@@ -4750,6 +4750,13 @@ public class ProgramBuilder {
         return instr.output
     }
 
+    public func buildRealmCodeString(_ body: () -> Void) -> Variable {
+        let instr = emit(BeginRealmCodeString())
+        body()
+        emit(EndRealmCodeString())
+        return instr.output
+    }
+
     public func buildBlockStatement(_ body: (Variable) -> Void) {
         let label = emit(BeginBlockStatement()).innerOutput
         body(label)
@@ -8100,6 +8107,11 @@ public class ProgramBuilder {
                     visibleVariables.filter {
                         !hiddenVariables.contains($0) && !outputs.contains($0)
                     })
+            }
+
+            if instr.op.contextOpened.contains(.realmCode) {
+                // Hide all visible variables
+                newlyHiddenVariables.formUnion(visibleVariables)
             }
 
             let newlyHiddenArray = Array(newlyHiddenVariables)

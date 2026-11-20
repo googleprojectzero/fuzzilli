@@ -41,6 +41,35 @@ struct ProgramBuilderTests {
         }
     }
 
+    @Test func testRealmCodeStringHidesVariables() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let outer = b.loadInt(42)
+            #expect(!b.isInsideSeparateGlobalScope)
+
+            var inner: Variable? = nil
+            let code = b.buildRealmCodeString {
+                #expect(b.isInsideSeparateGlobalScope)
+                // Neither the outer variables nor the code string variable itself are visible
+                // inside the code string.
+                #expect(b.numberOfVisibleVariables == 0)
+                inner = b.loadInt(1)
+                #expect(b.visibleVariables == [inner!])
+                b.buildPlainFunction(with: .parameters(n: 0)) { _ in
+                    #expect(b.isInsideSeparateGlobalScope)
+                    #expect(!b.visibleVariables.contains(outer))
+                }
+            }
+
+            #expect(!b.isInsideSeparateGlobalScope)
+            #expect(b.visibleVariables.contains(outer))
+            #expect(b.visibleVariables.contains(code))
+            #expect(!b.visibleVariables.contains(inner!))
+            #expect(b.type(of: code).Is(.realmCodeString))
+        }
+    }
+
     @Test func testConstructorTypeGenerationForAllGroups() {
         let fuzzer = makeMockFuzzer()
         fuzzer.sync {

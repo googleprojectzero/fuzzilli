@@ -1199,6 +1199,10 @@ extension Instruction: ProtobufConvertible {
                 $0.beginCodeString = Fuzzilli_Protobuf_BeginCodeString()
             case .endCodeString:
                 $0.endCodeString = Fuzzilli_Protobuf_EndCodeString()
+            case .beginRealmCodeString:
+                $0.beginRealmCodeString = Fuzzilli_Protobuf_BeginRealmCodeString()
+            case .endRealmCodeString:
+                $0.endRealmCodeString = Fuzzilli_Protobuf_EndRealmCodeString()
             case .beginBlockStatement:
                 $0.beginBlockStatement = Fuzzilli_Protobuf_BeginBlockStatement()
             case .endBlockStatement:
@@ -2679,6 +2683,10 @@ extension Instruction: ProtobufConvertible {
             op = BeginCodeString()
         case .endCodeString:
             op = EndCodeString()
+        case .beginRealmCodeString:
+            op = BeginRealmCodeString()
+        case .endRealmCodeString:
+            op = EndRealmCodeString()
         case .beginBlockStatement:
             op = BeginBlockStatement()
         case .endBlockStatement:

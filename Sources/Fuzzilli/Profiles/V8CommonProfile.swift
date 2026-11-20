@@ -47,6 +47,18 @@ extension ILType {
     public static let jsWorkerConstructor =
         constructor([.jsAnything, .object()] => jsWorker)
         + object(ofGroup: "WorkerConstructor", withProperties: ["prototype"])
+
+    // The Realm object (return value of Realm.create etc)
+    public static let jsRealmObject = object(
+        ofGroup: "RealmObject",
+    )
+
+    // The D8 Realm built-in
+    public static let jsD8Realm = object(
+        ofGroup: "D8Realm",
+        // TODO(marja): Add the rest of the methods
+        withMethods: ["create", "createAllowCrossRealmAccess", "current", "eval"]
+    )
 }
 
 public let gcOptions = ObjectGroup(
@@ -93,6 +105,23 @@ extension ObjectGroup {
         methods: [:]
     )
 }
+
+public let jsRealmObject = ObjectGroup(
+    name: "RealmObject",
+    instanceType: .jsRealmObject,
+    properties: [:],
+    methods: [:])
+
+public let jsD8Realm = ObjectGroup(
+    name: "D8Realm",
+    instanceType: .jsD8Realm,
+    properties: [:],
+    methods: [
+        "create": [] => .jsRealmObject,
+        "createAllowCrossRealmAccess": [] => .jsRealmObject,
+        "current": [] => .jsRealmObject,
+        "eval": [.plain(.jsRealmObject), .plain(.realmCodeString)] => .jsAnything,
+    ])
 
 public let fastCallables: [(group: ILType, method: String)] = [
     (group: .jsD8FastCAPI, method: "throw_no_fallback"),
@@ -333,6 +362,45 @@ public let WorkerGenerator = CodeGenerator("WorkerGenerator") { b in
     // Wait for worker to finish. This might get minified away, but if having it is the only way the worker runs long enough, it shouldn't be.
     b.callMethod("getMessage", on: worker, withArgs: [])
 }
+
+public let RealmGenerator = CodeGenerator("RealmGenerator", produces: [.jsRealmObject]) { b in
+    let d8Realm = b.createNamedVariable(forBuiltin: "Realm")
+    withEqualProbability(
+        {
+            b.callMethod("create", on: d8Realm)
+        },
+        {
+            b.callMethod("createAllowCrossRealmAccess", on: d8Realm)
+        },
+        {
+            b.callMethod("current", on: d8Realm)
+        })
+}
+
+public let RealmEvalGenerator = CodeGenerator(
+    "RealmEvalGenerator", inputs: .required(.jsRealmObject, .realmCodeString)
+) {
+    b, realm, code in
+    let d8Realm = b.createNamedVariable(forBuiltin: "Realm")
+    // If we evaluate the same code string twice, the second evaluation might throw. Add a guard
+    // with a high probability.
+    b.callMethod("eval", on: d8Realm, withArgs: [realm, code], guard: probability(0.9))
+}
+
+public let RealmCodeStringGenerator = CodeGenerator(
+    "RealmCodeStringGenerator",
+    [
+        GeneratorStub("RealmCodeStringBeginGenerator", provides: [.javascript]) { b in
+            b.emit(BeginRealmCodeString())
+            b.buildPrefix()
+        },
+        GeneratorStub(
+            "RealmCodeStringEndGenerator", inContext: .single([.javascript]),
+            produces: [.realmCodeString]
+        ) { b in
+            b.emit(EndRealmCodeString())
+        },
+    ])
 
 public let WasmStructGenerator = CodeGenerator("WasmStructGenerator") { b in
     b.eval("%WasmStruct()", hasOutput: true)
