@@ -599,6 +599,31 @@ public class Fuzzer {
         }
     }
 
+    /// Imports a program that caused a differential into this fuzzer.
+    ///
+    /// Similar to importCrash: this will make sure to generate a DifferentialFound event even if the differential does not reproduce.
+    public func importDifferential(_ program: Program, origin: ProgramOrigin) {
+        dispatchPrecondition(condition: .onQueue(queue))
+
+        let execution = execute(program, withTimeout: config.timeout * 2, purpose: .programImport)
+        switch execution.outcome {
+        case .differential:
+            return processDifferential(program, withStderr: execution.stderr, origin: origin)
+        case .crashed(let termsig):
+            // The program crashes in this instance. Also report the crash, so that it is not lost.
+            processCrash(
+                program, withSignal: termsig, withStderr: execution.stderr,
+                withStdout: execution.stdout, origin: origin, withExectime: execution.execTime)
+        case .succeeded, .failed, .timedOut:
+            break
+        }
+        // The differential did not reproduce (e.g. non-deterministic, timed out, or crashed).
+        // Still report it as flaky so that it is not lost.
+        dispatchEvent(
+            events.DifferentialFound,
+            data: (program, behaviour: .flaky, isUnique: true, origin: origin))
+    }
+
     /// Helper function for removing calls to certain functions from a Program.
     ///
     /// This is useful for example for importing programs that contain function calls to functions that are

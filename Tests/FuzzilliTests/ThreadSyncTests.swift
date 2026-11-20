@@ -17,7 +17,7 @@ import Testing
 
 @testable import Fuzzilli
 
-/// Tests the initial synchronization of in-process (ThreadSync) workers with their parent.
+/// Tests the synchronization of in-process (ThreadSync) workers with their parent.
 @Suite struct ThreadSyncTests {
     private static let baseFuzzer = makeMockFuzzer()
 
@@ -71,6 +71,84 @@ import Testing
         flushThreadSyncMessages(parentFuzzer, childFuzzer)
 
         #expect(childFuzzer.sync { childFuzzer.state } == .corpusGeneration)
+    }
+
+    @Test func testChildForwardsDifferentialsToParent() {
+        class OutcomeRunner: MockScriptRunner {
+            var outcome: ExecutionOutcome = .succeeded
+            var timeouts = [UInt32]()
+
+            override func run(_ script: String, withTimeout timeout: UInt32) -> Execution {
+                timeouts.append(timeout)
+                return MockExecution(
+                    outcome: outcome, stdout: "", stderr: "", fuzzout: "", execTime: 0.1)
+            }
+        }
+        let parentRunner = OutcomeRunner()
+        let parentFuzzer = makeMockFuzzer(
+            config: Configuration(logLevel: .error), runner: parentRunner, initialize: false)
+        let parentStats = Statistics()
+        let childFuzzer = makeMockFuzzer(
+            config: Configuration(logLevel: .error, instanceId: 1), initialize: false)
+        defer {
+            childFuzzer.sync { childFuzzer.timers.stop() }
+            parentFuzzer.sync { parentFuzzer.timers.stop() }
+        }
+
+        var received = [(behaviour: CrashBehaviour, origin: ProgramOrigin)]()
+        var crashes = 0
+        parentFuzzer.sync {
+            parentFuzzer.addModule(parentStats)
+            parentFuzzer.addModule(ThreadParent(for: parentFuzzer))
+            parentFuzzer.initialize()
+            parentFuzzer.registerEventListener(for: parentFuzzer.events.DifferentialFound) { ev in
+                received.append((ev.behaviour, ev.origin))
+            }
+            parentFuzzer.registerEventListener(for: parentFuzzer.events.CrashFound) { _ in
+                crashes += 1
+            }
+        }
+        childFuzzer.sync {
+            childFuzzer.addModule(Statistics())
+            childFuzzer.addModule(ThreadChild(for: childFuzzer, parent: parentFuzzer))
+            childFuzzer.initialize()
+        }
+        flushThreadSyncMessages(parentFuzzer, childFuzzer)
+
+        // A differential that the child found, with the footer that processDifferential adds.
+        let program = makeTestProgram(intVal: 42)
+        program.comments.add("DIFFERENTIAL INFO", at: .footer)
+        let reportDifferential = {
+            childFuzzer.sync {
+                childFuzzer.dispatchEvent(
+                    childFuzzer.events.DifferentialFound,
+                    data: (program, .deterministic, true, .local))
+            }
+            flushThreadSyncMessages(parentFuzzer, childFuzzer)
+        }
+
+        // The differential reproduces on the parent.
+        parentRunner.outcome = .differential
+        reportDifferential()
+        // The differential does not reproduce on the parent, which still reports it, as flaky.
+        parentRunner.outcome = .succeeded
+        reportDifferential()
+        // The program times out on the parent, which still reports it as flaky.
+        parentRunner.outcome = .timedOut
+        reportDifferential()
+        // The program crashes on the parent, which reports the crash and a flaky differential.
+        parentRunner.outcome = .crashed(11)
+        reportDifferential()
+
+        parentFuzzer.sync {
+            #expect(received.map { $0.behaviour } == [.deterministic, .flaky, .flaky, .flaky])
+            #expect(received.allSatisfy { $0.origin == .child(id: childFuzzer.id) })
+            #expect(parentRunner.timeouts.allSatisfy { $0 == parentFuzzer.config.timeout * 2 })
+            #expect(crashes == 1)
+            let stats = parentStats.compute()
+            #expect(stats.differentialSamples == 4)
+            #expect(stats.crashingSamples == 1)
+        }
     }
 
     @Test func testChildReceivesParentCorpus() {

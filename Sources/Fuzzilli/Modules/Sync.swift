@@ -46,8 +46,9 @@ import Foundation
 // The nodes in this tree communicate (only) with their direct parent and children. The protocol
 // used for this communication is specified and implemented in this file.
 //
-// In general, child nodes send crashes and interesting programs upwards in the tree, while parent
-// nodes deduplicate crashes and interesting programs and share their corpus with child nodes.
+// In general, child nodes send crashes, differentials and interesting programs upwards in the tree,
+// while parent nodes deduplicate crashes and interesting programs and share their corpus with child
+// nodes.
 // As such, there are two different roles in this tree: parent nodes and child nodes. For each role,
 // this file implements a Fuzzilli Module that performs the corresponding communication.
 // The roles map to the above instance types as follows:
@@ -83,6 +84,9 @@ enum MessageType: UInt32 {
 
     // Log messages are forwarded from child to parent nides.
     case log = 6
+
+    // A program that caused a differential. Only sent from children to their parent.
+    case differentialProgram = 7
 }
 
 /// Distributed fuzzing nodes can be configured to only share their corpus in one direction in the tree.
@@ -140,7 +144,8 @@ public class DistributedFuzzingNode {
 /// A parent node in distributed fuzzing.
 ///
 /// Parent nodes share their corpus with their child nodes and accept + deduplicate
-/// crashes and newly found interesting programs from their child nodes.
+/// crashes and newly found interesting programs from their child nodes. They also accept
+/// differentials from their child nodes.
 public class DistributedFuzzingParentNode: DistributedFuzzingNode, Module {
     private let transport: DistributedFuzzingParentNodeTransport
 
@@ -203,11 +208,17 @@ public class DistributedFuzzingParentNode: DistributedFuzzingNode, Module {
             logger.info("Child node \(child) shut down")
             transport.disconnect(child)
 
-        case .crashingProgram:
+        case .crashingProgram,
+            .differentialProgram:
             do {
                 let proto = try Fuzzilli_Protobuf_Program(serializedBytes: data)
                 let program = try Program(from: proto)
-                fuzzer.importCrash(program, origin: .child(id: child))
+                if messageType == .crashingProgram {
+                    fuzzer.importCrash(program, origin: .child(id: child))
+                } else {
+                    assert(messageType == .differentialProgram)
+                    fuzzer.importDifferential(program, origin: .child(id: child))
+                }
             } catch {
                 logger.warning("Received malformed program from child node: \(error)")
             }
@@ -316,8 +327,8 @@ protocol DistributedFuzzingParentNodeTransport {
 /// A child node in distributed fuzzing.
 ///
 /// Child nodes initially synchronize their state with that of their parent instance.
-/// Afterwards, they will send crashes and newly found interesting programs to their parent,
-/// while also receiving interesting programs from it.
+/// Afterwards, they will send crashes, differentials and newly found interesting programs to their
+/// parent, while also receiving interesting programs from it.
 public class DistributedFuzzingChildNode: DistributedFuzzingNode, Module {
     private let transport: DistributedFuzzingChildNodeTransport
     private var parentIsShuttingDown = false
@@ -336,6 +347,10 @@ public class DistributedFuzzingChildNode: DistributedFuzzingNode, Module {
 
         fuzzer.registerEventListener(for: fuzzer.events.CrashFound) { ev in
             self.sendProgram(ev.program, as: .crashingProgram)
+        }
+
+        fuzzer.registerEventListener(for: fuzzer.events.DifferentialFound) { ev in
+            self.sendProgram(ev.program, as: .differentialProgram)
         }
 
         fuzzer.registerEventListener(for: fuzzer.events.Shutdown) { _ in
@@ -451,6 +466,7 @@ public class DistributedFuzzingChildNode: DistributedFuzzingNode, Module {
             }
 
         case .crashingProgram,
+            .differentialProgram,
             .statistics,
             .log:
             logger.error("Received unexpected message: \(messageType)")
@@ -458,7 +474,9 @@ public class DistributedFuzzingChildNode: DistributedFuzzingNode, Module {
     }
 
     private func sendProgram(_ program: Program, as type: MessageType) {
-        assert(type == .interestingProgram || type == .crashingProgram)
+        assert(
+            type == .interestingProgram || type == .crashingProgram
+                || type == .differentialProgram)
         let proto = program.asProtobuf()
         guard let payload = try? proto.serializedData() else {
             return logger.error("Failed to serialize program")
