@@ -420,4 +420,5 @@ enum Opcode {
     case wasmSimdShuffle(WasmSimdShuffle)
     case beginRealmCodeString(BeginRealmCodeString)
     case endRealmCodeString(EndRealmCodeString)
+    case wasmJSPrototypesConfigureAll(WasmJSPrototypesConfigureAll)
 }

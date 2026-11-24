@@ -6546,4 +6546,61 @@ struct LifterTests {
             #expect(actual == expected)
         }
     }
+
+    @Test func testWasmJSPrototypesConfigureAllLifting() {
+        let config = Configuration(logLevel: .error, enableCustomDescriptors: true)
+        let fuzzer = makeMockFuzzer(config: config)
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let protosType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let funcsType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmFuncRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let dataType = b.wasmDefineTypeGroup {
+                [b.wasmDefineArrayType(elementType: .wasmPackedI8, mutability: true, isFinal: true)]
+            }[0]
+
+            b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [] => []) { function, _, _ in
+                    let protos = function.wasmArrayNewFixed(arrayType: protosType, elements: [])
+                    let funcs = function.wasmArrayNewFixed(arrayType: funcsType, elements: [])
+                    let data = function.wasmArrayNewFixed(
+                        arrayType: dataType, elements: [function.consti32(0)])
+                    let ctors = function.wasmRefNull(type: .wasmExternRef())
+                    function.wasmJSPrototypesConfigureAll(
+                        prototypes: protos, functions: funcs, data: data, constructors: ctors)
+                    return []
+                }
+            }
+
+            b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [] => []) { function, _, _ in
+                    let str = function.wasmStringConstant("hi")
+                    _ = function.wasmJSStringLength(str)
+                    let protos = function.wasmArrayNewFixed(arrayType: protosType, elements: [])
+                    let funcs = function.wasmArrayNewFixed(arrayType: funcsType, elements: [])
+                    let data = function.wasmArrayNewFixed(
+                        arrayType: dataType, elements: [function.consti32(0)])
+                    let ctors = function.wasmRefNull(type: .wasmExternRef())
+                    function.wasmJSPrototypesConfigureAll(
+                        prototypes: protos, functions: funcs, data: data, constructors: ctors)
+                    return []
+                }
+            }
+
+            let actual = fuzzer.lifter.lift(b.finalize())
+            #expect(actual.contains("{ builtins: ['js-prototypes'] }"))
+            #expect(
+                actual.contains(
+                    "{ builtins: ['js-string', 'js-prototypes'], importedStringConstants: '\"' }"))
+        }
+    }
 }

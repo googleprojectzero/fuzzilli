@@ -151,6 +151,10 @@ public class InputMutator: BaseInstructionMutator {
             return findNullableRefVariant(of: inouts[selectedInput], b)
         case .wasmArrayLen:
             return b.randomVariable(ofType: .wasmArrayRef())
+        case .wasmJSPrototypesConfigureAll:
+            // Inputs 0, 1, 2 are the prototypes, functions, and data array references.
+            guard selectedInput < 3 else { return nil }
+            return findNullableRefVariant(of: inouts[selectedInput], b)
         default:
             return nil
         }

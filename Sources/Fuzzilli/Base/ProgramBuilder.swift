@@ -5238,6 +5238,15 @@ public class ProgramBuilder {
             ).output
         }
 
+        public func wasmJSPrototypesConfigureAll(
+            prototypes: Variable, functions: Variable, data: Variable, constructors: Variable
+        ) {
+            b.emit(
+                WasmJSPrototypesConfigureAll(),
+                withInputs: [prototypes, functions, data, constructors],
+                types: [.wasmArrayRef(), .wasmArrayRef(), .wasmArrayRef(), .wasmExternRef()])
+        }
+
         @discardableResult
         public func truncatef32Toi32(_ input: Variable, isSigned: Bool) -> Variable {
             return b.emit(

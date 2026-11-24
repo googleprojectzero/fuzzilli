@@ -801,4 +801,181 @@ struct WasmCustomDescriptorsTests {
             _ = hostBuilder.finalize()
         }
     }
+
+    @Test func testConfigureAllCounter() throws {
+        let runner = JavaScriptExecutor(withArguments: ["--wasm-js-interop"])!
+        let jsProg = buildAndLiftProgram(config: config) { b in
+            let protosType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let funcsType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmFuncRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let dataType = b.wasmDefineTypeGroup {
+                [b.wasmDefineArrayType(elementType: .wasmPackedI8, mutability: true, isFinal: true)]
+            }[0]
+
+            let types = b.wasmDefineTypeGroup {
+                let counter = b.wasmDefineStructType(
+                    fields: [WasmStructTypeDescription.Field(type: .wasmi32, mutability: true)])
+                let counterDesc = b.wasmDefineStructType(
+                    fields: [
+                        WasmStructTypeDescription.Field(type: .wasmExternRef(), mutability: false)
+                    ],
+                    describes: counter)
+                return [counter, counterDesc]
+            }
+            let counterType = types[0]
+            let counterDescType = types[1]
+
+            let counterProto = b.createObject(with: [:])
+            let constructors = b.createObject(with: [:])
+            let protoGlobal = b.createWasmGlobal(value: .externref, isMutable: true)
+            b.setProperty("value", of: protoGlobal, to: counterProto)
+            let ctorsGlobal = b.createWasmGlobal(value: .externref, isMutable: true)
+            b.setProperty("value", of: ctorsGlobal, to: constructors)
+
+            b.emit(BeginWasmModule())
+            let wasmModule = b.currentWasmModule
+
+            let descGlobal = wasmModule.addGlobal(
+                wasmGlobal: .indexExactRef, isMutable: true, typeDef: counterDescType)
+
+            let counterRefType = ILType.wasmIndexRef(
+                b.type(of: counterType).wasmTypeDefinition!.description!, nullability: true)
+            let counterNonNullType = ILType.wasmIndexRef(
+                b.type(of: counterType).wasmTypeDefinition!.description!, nullability: false)
+
+            let counterNew = wasmModule.addWasmFunction(with: [.wasmi32] => [counterNonNullType]) {
+                function, _, args in
+                let desc = function.wasmRefAsNonNull(
+                    function.wasmLoadGlobal(globalVariable: descGlobal))
+                let inst = function.wasmStructNewDesc(
+                    structType: counterType, descriptor: desc, fields: [args[0]])
+                return [inst]
+            }
+
+            let counterAnswer = wasmModule.addWasmFunction(with: [] => [.wasmi32]) {
+                function, _, _ in
+                return [function.consti32(42)]
+            }
+
+            let counterGet = wasmModule.addWasmFunction(with: [counterRefType] => [.wasmi32]) {
+                function, _, args in
+                return [function.wasmStructGet(theStruct: args[0], fieldIndex: 0)]
+            }
+
+            let counterInc = wasmModule.addWasmFunction(with: [counterRefType] => []) {
+                function, _, args in
+                let cur = function.wasmStructGet(theStruct: args[0], fieldIndex: 0)
+                let next = function.wasmi32BinOp(cur, function.consti32(1), binOpKind: .Add)
+                function.wasmStructSet(theStruct: args[0], fieldIndex: 0, value: next)
+                return []
+            }
+
+            let funcsElem = wasmModule.addElementSegment(elements: [
+                counterNew, counterAnswer, counterGet, counterInc,
+            ])
+
+            // 1 protoconfig:
+            //   parentidx = -1 (0x7f)
+            //   1 constructor "Counter" with 1 static method "answer"
+            //   2 instance methods: getter "val", method "inc"
+            var configBytes: [UInt8] = [
+                0x01,  // 1 protoconfig
+                0x7F,  // parentidx = -1
+                0x01,  // 1 constructor
+                0x07,  // "Counter"
+            ]
+            configBytes += Array("Counter".utf8)
+            configBytes += [0x01, 0x00, 0x06]  // 1 static method "answer"
+            configBytes += Array("answer".utf8)
+            configBytes += [0x02]  // 2 instance methods
+            configBytes += [0x01, 0x03] + Array("val".utf8)  // getter "val"
+            configBytes += [0x00, 0x03] + Array("inc".utf8)  // method "inc"
+            let dataSeg = wasmModule.addDataSegment(segment: configBytes)
+
+            let startFunc = wasmModule.addWasmFunction(with: [] => []) { function, _, _ in
+                let proto = function.wasmLoadGlobal(globalVariable: protoGlobal)
+                let desc = function.wasmStructNew(structType: counterDescType, fields: [proto])
+                function.wasmStoreGlobal(globalVariable: descGlobal, to: desc)
+
+                let protosArr = function.wasmArrayNewFixed(
+                    arrayType: protosType, elements: [proto])
+                let funcsArr = function.wasmArrayNewElem(
+                    arrayType: funcsType, elementSegment: funcsElem,
+                    offset: function.consti32(0), size: function.consti32(4))
+                let dataArr = function.wasmArrayNewData(
+                    arrayType: dataType, dataSegment: dataSeg,
+                    offset: function.consti32(0), size: function.consti32(Int32(configBytes.count)))
+                let ctors = function.wasmLoadGlobal(globalVariable: ctorsGlobal)
+                function.wasmJSPrototypesConfigureAll(
+                    prototypes: protosArr, functions: funcsArr, data: dataArr, constructors: ctors)
+                return []
+            }
+
+            b.emit(EndWasmModule(hasStartFunction: true), withInputs: [startFunc])
+
+            let outputFunc = b.createNamedVariable(forBuiltin: "output")
+            let counterCtor = b.getProperty("Counter", of: constructors)
+            let c = b.construct(counterCtor, withArgs: [b.loadInt(10)])
+            b.callFunction(outputFunc, withArgs: [b.getProperty("val", of: c)])
+            b.callMethod("inc", on: c)
+            b.callFunction(outputFunc, withArgs: [b.getProperty("val", of: c)])
+            b.callFunction(outputFunc, withArgs: [b.testInstanceOf(c, counterCtor)])
+            b.callFunction(outputFunc, withArgs: [b.callMethod("answer", on: counterCtor)])
+        }
+        testForOutput(program: jsProg, runner: runner, outputString: "10\n11\ntrue\n42\n")
+    }
+
+    @Test func testConfigureAllWithJSStringBuiltins() throws {
+        let runner = JavaScriptExecutor(withArguments: ["--wasm-js-interop"])!
+        let jsProg = buildAndLiftProgram(config: config) { b in
+            let protosType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let funcsType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmFuncRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let dataType = b.wasmDefineTypeGroup {
+                [b.wasmDefineArrayType(elementType: .wasmPackedI8, mutability: true, isFinal: true)]
+            }[0]
+
+            let module = b.buildWasmModule { wasmModule in
+                let helper = wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                    let str = function.wasmStringConstant("hello")
+                    return [function.wasmJSStringLength(str)]
+                }
+
+                wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                    let protos = function.wasmArrayNewFixed(arrayType: protosType, elements: [])
+                    let funcs = function.wasmArrayNewFixed(arrayType: funcsType, elements: [])
+                    let data = function.wasmArrayNewFixed(
+                        arrayType: dataType, elements: [function.consti32(0)])
+                    let ctors = function.wasmRefNull(type: .wasmExternRef())
+                    function.wasmJSPrototypesConfigureAll(
+                        prototypes: protos, functions: funcs, data: data, constructors: ctors)
+                    return function.wasmCallDirect(function: helper, functionArgs: [])
+                }
+            }
+
+            let exports = module.loadExports()
+            let res = b.callMethod(module.getExportedMethod(at: 1), on: exports)
+            let outputFunc = b.createNamedVariable(forBuiltin: "output")
+            b.callFunction(outputFunc, withArgs: [res])
+        }
+        testForOutput(program: jsProg, runner: runner, outputString: "5\n")
+    }
 }

@@ -1997,3 +1997,5 @@ message WasmJSStringCompare {}
 message WasmStringConstant {
     string value = 1;
 }
+
+message WasmJSPrototypesConfigureAll {}

@@ -415,6 +415,7 @@ message Instruction {
         WasmSimdShuffle wasmSimdShuffle = 389;
         BeginRealmCodeString beginRealmCodeString = 390;
         EndRealmCodeString endRealmCodeString = 391;
+        WasmJSPrototypesConfigureAll wasmJSPrototypesConfigureAll = 392;
     }
 }
 

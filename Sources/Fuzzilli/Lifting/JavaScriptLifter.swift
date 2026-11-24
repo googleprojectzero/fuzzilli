@@ -2040,6 +2040,7 @@ public class JavaScriptLifter: Lifter {
                 .wasmJSStringEquals(_),
                 .wasmJSStringCompare(_),
                 .wasmStringConstant(_),
+                .wasmJSPrototypesConfigureAll(_),
                 .wasmTruncatef32Toi32(_),
                 .wasmTruncatef64Toi32(_),
                 .wasmExtendi32Toi64(_),

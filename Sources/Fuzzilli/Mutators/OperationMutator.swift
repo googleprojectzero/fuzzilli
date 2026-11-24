@@ -897,6 +897,7 @@ public class OperationMutator: BaseInstructionMutator {
             .wasmJSStringSubstring(_),
             .wasmJSStringEquals(_),
             .wasmJSStringCompare(_),
+            .wasmJSPrototypesConfigureAll(_),
             .wasmDemotef64Tof32(_),
             .wasmPromotef32Tof64(_),
             .wasmReinterpretf32Asi32(_),

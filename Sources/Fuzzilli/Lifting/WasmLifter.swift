@@ -167,6 +167,7 @@ public class WasmLifter {
     private struct WasmBuiltin: Equatable, Hashable {
         enum Module: String, Equatable, Hashable {
             case jsString = "js-string"
+            case jsPrototypes = "js-prototypes"
 
             var importName: String { "wasm:\(rawValue)" }
         }
@@ -258,6 +259,17 @@ public class WasmLifter {
             return WasmBuiltin(
                 module: .jsString, field: "compare",
                 signature: [.wasmJSStringRef(), .wasmJSStringRef()] => [.wasmi32],
+                index: nil)
+        case .wasmJSPrototypesConfigureAll:
+            let prototypesDesc = typer.getTypeDescription(of: instr.input(0))
+            let functionsDesc = typer.getTypeDescription(of: instr.input(1))
+            let dataDesc = typer.getTypeDescription(of: instr.input(2))
+            let prototypesType = ILType.wasmIndexRef(prototypesDesc, nullability: true)
+            let functionsType = ILType.wasmIndexRef(functionsDesc, nullability: true)
+            let dataType = ILType.wasmIndexRef(dataDesc, nullability: true)
+            return WasmBuiltin(
+                module: .jsPrototypes, field: "configureAll",
+                signature: [prototypesType, functionsType, dataType, .wasmExternRef()] => [],
                 index: nil)
         default:
             fatalError("Unsupported Wasm builtin: \(instr.op.opcode)")
@@ -1613,7 +1625,7 @@ public class WasmLifter {
                 .wasmJSStringCharCodeAt(_), .wasmJSStringCodePointAt(_),
                 .wasmJSStringIntoCharCodeArray(_), .wasmJSStringCast(_), .wasmJSStringTest(_),
                 .wasmJSStringConcat(_), .wasmJSStringSubstring(_), .wasmJSStringEquals(_),
-                .wasmJSStringCompare(_):
+                .wasmJSStringCompare(_), .wasmJSPrototypesConfigureAll(_):
                 self.trackWasmBuiltinUsage(forInstr: instr)
 
             default:
@@ -2536,7 +2548,7 @@ public class WasmLifter {
             .wasmJSStringFromCharCode(_), .wasmJSStringFromCodePoint(_), .wasmJSStringCharCodeAt(_),
             .wasmJSStringCodePointAt(_), .wasmJSStringIntoCharCodeArray(_), .wasmJSStringCast(_),
             .wasmJSStringTest(_), .wasmJSStringConcat(_), .wasmJSStringSubstring(_),
-            .wasmJSStringEquals(_), .wasmJSStringCompare(_):
+            .wasmJSStringEquals(_), .wasmJSStringCompare(_), .wasmJSPrototypesConfigureAll(_):
             let builtin = self.getWasmBuiltin(forInstr: wasmInstruction)
             return Data([0x10]) + Leb128.unsignedEncode(builtin.index!)
 

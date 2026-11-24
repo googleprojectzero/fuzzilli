@@ -613,6 +613,16 @@ final class WasmStringConstant: WasmOperation {
     }
 }
 
+final class WasmJSPrototypesConfigureAll: WasmOperation {
+    override var opcode: Opcode { .wasmJSPrototypesConfigureAll(self) }
+
+    init() {
+        // The inputs are: prototypes array, functions array, configuration data array, and
+        // the constructors object.
+        super.init(numInputs: 4, numOutputs: 0, requiredContext: [.wasmFunction])
+    }
+}
+
 final class WasmTruncatef32Toi32: WasmOperation {
     override var opcode: Opcode { .wasmTruncatef32Toi32(self) }
 

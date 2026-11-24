@@ -1144,6 +1144,12 @@ public struct JSTyper: Analyzer {
             if !(tryGetTypeDescription(of: instr.input(0)) is WasmArrayTypeDescription) {
                 setType(of: instr.input(0), to: .error)
             }
+        case .wasmJSPrototypesConfigureAll(_):
+            for i in 0..<3 {
+                if !(tryGetTypeDescription(of: instr.input(i)) is WasmArrayTypeDescription) {
+                    setType(of: instr.input(i), to: .error)
+                }
+            }
         case .wasmStructNew(_),
             .wasmStructNewDefault(_),
             .wasmStructNewDesc(_),

@@ -1923,6 +1923,9 @@ public class FuzzILLifter: Lifter {
             w.emit("\(output()) <- WasmJSStringCompare \(input(0)), \(input(1))")
         case .wasmStringConstant(let op):
             w.emit("\(output()) <- WasmStringConstant '\(op.value)'")
+        case .wasmJSPrototypesConfigureAll(_):
+            w.emit(
+                "WasmJSPrototypesConfigureAll \(input(0)), \(input(1)), \(input(2)), \(input(3))")
         }
 
     }
