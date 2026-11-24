@@ -164,104 +164,114 @@ public class WasmLifter {
     private var typeDescToIndex: [WasmTypeDescription: Int] = [:]
     private var userDefinedTypesCount = 0
 
-    private struct JSStringBuiltin: Equatable, Hashable {
+    private struct WasmBuiltin: Equatable, Hashable {
+        enum Module: String, Equatable, Hashable {
+            case jsString = "js-string"
+
+            var importName: String { "wasm:\(rawValue)" }
+        }
+
+        let module: Module
         let field: String
         let signature: WasmSignature
         var index: Int?
 
-        static func == (lhs: JSStringBuiltin, rhs: JSStringBuiltin) -> Bool {
-            return lhs.field == rhs.field && lhs.signature == rhs.signature
+        static func == (lhs: WasmBuiltin, rhs: WasmBuiltin) -> Bool {
+            return lhs.module == rhs.module && lhs.field == rhs.field
+                && lhs.signature == rhs.signature
         }
 
         func hash(into hasher: inout Hasher) {
+            hasher.combine(module)
             hasher.combine(field)
             hasher.combine(signature)
         }
     }
-    private var jsStringBuiltins = OrderedSet<JSStringBuiltin>()
+    private var wasmBuiltins = OrderedSet<WasmBuiltin>()
 
-    private func createJSStringBuiltinInfo(forInstr instr: Instruction) -> JSStringBuiltin {
+    private func createWasmBuiltinInfo(forInstr instr: Instruction) -> WasmBuiltin {
         switch instr.op.opcode {
         case .wasmJSStringLength:
-            return JSStringBuiltin(
-                field: "length", signature: [.wasmJSStringRef()] => [.wasmi32], index: nil)
+            return WasmBuiltin(
+                module: .jsString, field: "length",
+                signature: [.wasmJSStringRef()] => [.wasmi32], index: nil)
         case .wasmJSStringFromCharCodeArray:
             let arrayDesc = typer.getTypeDescription(of: instr.input(0))
             let signatureArrayType = ILType.wasmIndexRef(arrayDesc, nullability: true)
-            return JSStringBuiltin(
-                field: "fromCharCodeArray",
+            return WasmBuiltin(
+                module: .jsString, field: "fromCharCodeArray",
                 signature: [signatureArrayType, .wasmi32, .wasmi32] => [.wasmRefJSString()],
                 index: nil)
         case .wasmJSStringFromCharCode:
-            return JSStringBuiltin(
-                field: "fromCharCode",
+            return WasmBuiltin(
+                module: .jsString, field: "fromCharCode",
                 signature: [.wasmi32] => [.wasmRefJSString()],
                 index: nil)
         case .wasmJSStringFromCodePoint:
-            return JSStringBuiltin(
-                field: "fromCodePoint",
+            return WasmBuiltin(
+                module: .jsString, field: "fromCodePoint",
                 signature: [.wasmi32] => [.wasmRefJSString()],
                 index: nil)
         case .wasmJSStringCharCodeAt:
-            return JSStringBuiltin(
-                field: "charCodeAt",
+            return WasmBuiltin(
+                module: .jsString, field: "charCodeAt",
                 signature: [.wasmJSStringRef(), .wasmi32] => [.wasmi32],
                 index: nil)
         case .wasmJSStringCodePointAt:
-            return JSStringBuiltin(
-                field: "codePointAt",
+            return WasmBuiltin(
+                module: .jsString, field: "codePointAt",
                 signature: [.wasmJSStringRef(), .wasmi32] => [.wasmi32],
                 index: nil)
         case .wasmJSStringIntoCharCodeArray:
             let arrayDesc = typer.getTypeDescription(of: instr.input(1))
             let signatureArrayType = ILType.wasmIndexRef(arrayDesc, nullability: true)
-            return JSStringBuiltin(
-                field: "intoCharCodeArray",
+            return WasmBuiltin(
+                module: .jsString, field: "intoCharCodeArray",
                 signature: [.wasmJSStringRef(), signatureArrayType, .wasmi32] => [.wasmi32],
                 index: nil)
         case .wasmJSStringCast:
-            return JSStringBuiltin(
-                field: "cast",
+            return WasmBuiltin(
+                module: .jsString, field: "cast",
                 signature: [.wasmExternRef()] => [.wasmRefJSString()],
                 index: nil)
         case .wasmJSStringTest:
-            return JSStringBuiltin(
-                field: "test",
+            return WasmBuiltin(
+                module: .jsString, field: "test",
                 signature: [.wasmExternRef()] => [.wasmi32],
                 index: nil)
         case .wasmJSStringConcat:
-            return JSStringBuiltin(
-                field: "concat",
+            return WasmBuiltin(
+                module: .jsString, field: "concat",
                 signature: [.wasmJSStringRef(), .wasmJSStringRef()] => [.wasmRefJSString()],
                 index: nil)
         case .wasmJSStringSubstring:
-            return JSStringBuiltin(
-                field: "substring",
+            return WasmBuiltin(
+                module: .jsString, field: "substring",
                 signature: [.wasmJSStringRef(), .wasmi32, .wasmi32] => [.wasmRefJSString()],
                 index: nil)
         case .wasmJSStringEquals:
-            return JSStringBuiltin(
-                field: "equals",
+            return WasmBuiltin(
+                module: .jsString, field: "equals",
                 signature: [.wasmJSStringRef(), .wasmJSStringRef()] => [.wasmi32],
                 index: nil)
         case .wasmJSStringCompare:
-            return JSStringBuiltin(
-                field: "compare",
+            return WasmBuiltin(
+                module: .jsString, field: "compare",
                 signature: [.wasmJSStringRef(), .wasmJSStringRef()] => [.wasmi32],
                 index: nil)
         default:
-            fatalError("Unsupported JS string builtin: \(instr.op.opcode)")
+            fatalError("Unsupported Wasm builtin: \(instr.op.opcode)")
         }
     }
 
-    private func trackJSStringBuiltinUsage(forInstr instr: Instruction) {
-        let info = createJSStringBuiltinInfo(forInstr: instr)
-        jsStringBuiltins.append(info)
+    private func trackWasmBuiltinUsage(forInstr instr: Instruction) {
+        let info = createWasmBuiltinInfo(forInstr: instr)
+        wasmBuiltins.append(info)
     }
 
-    private func getJSStringBuiltin(forInstr instr: Instruction) -> JSStringBuiltin {
-        let info = createJSStringBuiltinInfo(forInstr: instr)
-        return jsStringBuiltins.first { $0 == info }!
+    private func getWasmBuiltin(forInstr instr: Instruction) -> WasmBuiltin {
+        let info = createWasmBuiltinInfo(forInstr: instr)
+        return wasmBuiltins.first { $0 == info }!
     }
 
     // The signature index space.
@@ -407,7 +417,7 @@ public class WasmLifter {
     public private(set) var importedStringConstants: [String] = []
 
     public func lift(binaryOutPath path: String? = nil) throws -> (
-        bytecode: Data, importRefs: [Variable], didUseJSStringBuiltins: Bool,
+        bytecode: Data, importRefs: [Variable], usedBuiltins: [String],
         didImportStringConstants: Bool
     ) {
         // Lifting currently happens in three stages.
@@ -498,11 +508,11 @@ public class WasmLifter {
         // Step 3 done
         //
 
-        let didUseJSStringBuiltins = !jsStringBuiltins.isEmpty
+        let usedBuiltins = Array(OrderedSet(wasmBuiltins.map { $0.module.rawValue }))
         let didImportStringConstants = !importedStringConstants.isEmpty
 
         return (
-            bytecode, moduleInterface.imports.map { $0.variable }, didUseJSStringBuiltins,
+            bytecode, moduleInterface.imports.map { $0.variable }, usedBuiltins,
             didImportStringConstants
         )
     }
@@ -655,7 +665,7 @@ public class WasmLifter {
             }
         }
 
-        for builtin in jsStringBuiltins {
+        for builtin in wasmBuiltins {
             registerSignature(builtin.signature)
         }
 
@@ -726,7 +736,7 @@ public class WasmLifter {
 
     private func buildImportSection() throws {
         let importsCount = moduleInterface.imports.count
-        let staticImportsCount = jsStringBuiltins.count
+        let staticImportsCount = wasmBuiltins.count
         let stringConstantsCount = importedStringConstants.count
 
         if importsCount + staticImportsCount + stringConstantsCount == 0 {
@@ -795,15 +805,15 @@ public class WasmLifter {
             }
         }
 
-        for i in 0..<jsStringBuiltins.count {
-            let moduleName = "wasm:js-string"
-            let fieldName = jsStringBuiltins[i].field
+        for builtin in wasmBuiltins {
+            let moduleName = builtin.module.importName
+            let fieldName = builtin.field
             temp += Leb128.unsignedEncode(moduleName.utf8.count)
             temp += moduleName.data(using: .utf8)!
             temp += Leb128.unsignedEncode(fieldName.utf8.count)
             temp += fieldName.data(using: .utf8)!
 
-            let sigIdx = getSignatureIndexStrict(jsStringBuiltins[i].signature)
+            let sigIdx = getSignatureIndexStrict(builtin.signature)
             temp += [0x0] + Leb128.unsignedEncode(sigIdx)
         }
 
@@ -1003,7 +1013,7 @@ public class WasmLifter {
         let functions = self.definitions.filter({ $0.kind == .function })
 
         let importedFunctionCount =
-            moduleInterface.imports.count { $0.kind == .function } + jsStringBuiltins.count
+            moduleInterface.imports.count { $0.kind == .function } + wasmBuiltins.count
 
         for (defIndex, definition) in functions.enumerated() {
             guard case .function(let functionInfo) = definition else {
@@ -1604,7 +1614,7 @@ public class WasmLifter {
                 .wasmJSStringIntoCharCodeArray(_), .wasmJSStringCast(_), .wasmJSStringTest(_),
                 .wasmJSStringConcat(_), .wasmJSStringSubstring(_), .wasmJSStringEquals(_),
                 .wasmJSStringCompare(_):
-                self.trackJSStringBuiltinUsage(forInstr: instr)
+                self.trackWasmBuiltinUsage(forInstr: instr)
 
             default:
                 continue
@@ -1630,10 +1640,10 @@ public class WasmLifter {
 
         // Assign builtin imports to the next available indices, and
         // store their indices for emission later.
-        for i in 0..<jsStringBuiltins.count {
-            var builtin = jsStringBuiltins[i]
+        for i in 0..<wasmBuiltins.count {
+            var builtin = wasmBuiltins[i]
             builtin.index = baseBuiltinIndex + i
-            jsStringBuiltins.updateOrAppend(builtin)
+            wasmBuiltins.updateOrAppend(builtin)
         }
     }
 
@@ -1667,7 +1677,7 @@ public class WasmLifter {
         })
 
         if let idx = idx {
-            let offsetFunc = kind == .function ? jsStringBuiltins.count : 0
+            let offsetFunc = kind == .function ? wasmBuiltins.count : 0
             let offsetGlobal = kind == .global ? importedStringConstants.count : 0
             return imports.count + offsetFunc + offsetGlobal + idx
         }
@@ -2521,13 +2531,13 @@ public class WasmLifter {
             // function.
             return Data()
 
-        // Wasm JS String Builtins
+        // Wasm Compile-Time Builtins
         case .wasmJSStringLength(_), .wasmJSStringFromCharCodeArray(_),
             .wasmJSStringFromCharCode(_), .wasmJSStringFromCodePoint(_), .wasmJSStringCharCodeAt(_),
             .wasmJSStringCodePointAt(_), .wasmJSStringIntoCharCodeArray(_), .wasmJSStringCast(_),
             .wasmJSStringTest(_), .wasmJSStringConcat(_), .wasmJSStringSubstring(_),
             .wasmJSStringEquals(_), .wasmJSStringCompare(_):
-            let builtin = self.getJSStringBuiltin(forInstr: wasmInstruction)
+            let builtin = self.getWasmBuiltin(forInstr: wasmInstruction)
             return Data([0x10]) + Leb128.unsignedEncode(builtin.index!)
 
         default:

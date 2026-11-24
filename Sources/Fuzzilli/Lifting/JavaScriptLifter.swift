@@ -1837,7 +1837,7 @@ public class JavaScriptLifter: Lifter {
                 do {
                     // The typer has already analyzed this EndWasmModule instruction above.
                     let moduleInterface = typer!.wasmModuleInterface(of: instr.output)!
-                    let (bytecode, importRefs, didUseJSStringBuiltins, didImportStringConstants) =
+                    let (bytecode, importRefs, usedBuiltins, didImportStringConstants) =
                         try WasmLifter(
                             withTyper: typer!, withWasmCode: wasmInstructions,
                             moduleInterface: moduleInterface, startFunction: startFunction
@@ -1858,8 +1858,9 @@ public class JavaScriptLifter: Lifter {
                     w.leaveCurrentBlock()
 
                     var options: [String] = []
-                    if didUseJSStringBuiltins {
-                        options.append("builtins: ['js-string']")
+                    if !usedBuiltins.isEmpty {
+                        let builtinsList = usedBuiltins.map { "'\($0)'" }.joined(separator: ", ")
+                        options.append("builtins: [\(builtinsList)]")
                     }
                     if didImportStringConstants {
                         options.append("importedStringConstants: '\"'")
