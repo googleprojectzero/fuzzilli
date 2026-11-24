@@ -1471,6 +1471,7 @@ public func v8ProcessArgs(config: ProcessArgsConfig, forSandbox: Bool) -> [Strin
         "--experimental-fuzzing",
         "--js-staging",
         "--wasm-staging",
+        "--wasm-js-interop",
         "--wasm-fast-api",
         "--expose-fast-api",
         "--wasm-test-streaming",  // WebAssembly.compileStreaming & WebAssembly.instantiateStreaming()

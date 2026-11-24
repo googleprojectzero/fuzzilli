@@ -1918,9 +1918,10 @@ public class JavaScriptLifter: Lifter {
                 liftByteArray(op.bytes, to: &w)
                 w.leaveCurrentBlock()
                 // TODO(rezvan, mliedtke): Support string constants in the binaryen integration.
-                // We always include 'js-string' here because we don't know if the builtins are used.
+                // We always include 'js-string' and 'js-prototypes' here because we don't know if
+                // the builtins are used.
                 w.emit(
-                    "]), { builtins: ['js-string'] }), fuzzing_imports);"
+                    "]), { builtins: ['js-string', 'js-prototypes'] }), fuzzing_imports);"
                 )
 
             case .createWasmTable(let op):
