@@ -76,6 +76,9 @@ public class GeneratorStub: Contributor {
         case None
         case IsWasmArray
         case IsWasmPackedI16Array
+        case IsWasmCanonicalExternRefArray
+        case IsWasmCanonicalFuncRefArray
+        case IsWasmCanonicalPackedI8Array
         case IsWasmStruct
         case IsWasmStructWithDescriptor
         case IsWasmFunction  // On a type definition this means "signature".
@@ -94,54 +97,43 @@ public class GeneratorStub: Contributor {
             if !type.Is(self.type) {
                 return false
             }
-            return switch additional {
-            case .None:
-                true
-            case .IsWasmArray:
-                if type.Is(.wasmTypeDef()) {
-                    type.wasmTypeDefinition?.description is WasmArrayTypeDescription
-                } else if type.Is(.anyIndexRef) {
-                    type.Is(.wasmArrayRef())
-                } else {
-                    false
+            if additional == .None {
+                return true
+            }
+            if type.Is(.wasmTypeDef()) {
+                let desc = type.wasmTypeDefinition?.description
+                func isCanonicalArray(of elementType: ILType) -> Bool {
+                    (desc as? WasmArrayTypeDescription)?.isCanonicalMutableArray(of: elementType)
+                        ?? false
                 }
-            case .IsWasmPackedI16Array:
-                if type.Is(.wasmTypeDef()) {
-                    if let desc = type.wasmTypeDefinition?.description as? WasmArrayTypeDescription
-                    {
-                        desc.isCanonicalWasmPackedI16Array
+                return switch additional {
+                case .None: true
+                case .IsWasmArray: desc is WasmArrayTypeDescription
+                case .IsWasmPackedI16Array: isCanonicalArray(of: .wasmPackedI16)
+                case .IsWasmCanonicalExternRefArray: isCanonicalArray(of: .wasmExternRef())
+                case .IsWasmCanonicalFuncRefArray: isCanonicalArray(of: .wasmFuncRef())
+                case .IsWasmCanonicalPackedI8Array: isCanonicalArray(of: .wasmPackedI8)
+                case .IsWasmStruct: desc is WasmStructTypeDescription
+                case .IsWasmStructWithDescriptor:
+                    (desc as? WasmStructTypeDescription)?.descriptor != nil
+                case .IsWasmFunction: desc is WasmSignatureTypeDescription
+                }
+            }
+            if type.Is(.anyIndexRef) {
+                return switch additional {
+                case .IsWasmArray: type.Is(.wasmArrayRef())
+                case .IsWasmStruct: type.Is(.wasmStructRef())
+                case .IsWasmStructWithDescriptor:
+                    if case .Index(let desc, _) = type.wasmReferenceType?.kind {
+                        (desc.get() as? WasmStructTypeDescription)?.descriptor != nil
                     } else {
                         false
                     }
-                } else {
-                    false
-                }
-            case .IsWasmStruct:
-                if type.Is(.wasmTypeDef()) {
-                    type.wasmTypeDefinition?.description is WasmStructTypeDescription
-                } else if type.Is(.anyIndexRef) {
-                    type.Is(.wasmStructRef())
-                } else {
-                    false
-                }
-            case .IsWasmStructWithDescriptor:
-                if type.Is(.wasmTypeDef()) {
-                    (type.wasmTypeDefinition?.description as? WasmStructTypeDescription)?
-                        .descriptor != nil
-                } else if case .Index(let desc, _) = type.wasmReferenceType?.kind {
-                    (desc.get() as? WasmStructTypeDescription)?.descriptor != nil
-                } else {
-                    false
-                }
-            case .IsWasmFunction:
-                if type.Is(.wasmTypeDef()) {
-                    type.wasmTypeDefinition?.description is WasmSignatureTypeDescription
-                } else if type.Is(.anyIndexRef) {
-                    type.Is(.wasmFuncRef())
-                } else {
-                    false
+                case .IsWasmFunction: type.Is(.wasmFuncRef())
+                default: false
                 }
             }
+            return false
         }
 
         public func fulfilled(by other: Constraint) -> Bool {
@@ -151,7 +143,10 @@ public class GeneratorStub: Contributor {
                 true
             case (.IsWasmStruct, .IsWasmStructWithDescriptor):
                 true
-            case (.IsWasmArray, .IsWasmPackedI16Array):
+            case (.IsWasmArray, .IsWasmPackedI16Array),
+                (.IsWasmArray, .IsWasmCanonicalExternRefArray),
+                (.IsWasmArray, .IsWasmCanonicalFuncRefArray),
+                (.IsWasmArray, .IsWasmCanonicalPackedI8Array):
                 true
             default:
                 self.additional == other.additional

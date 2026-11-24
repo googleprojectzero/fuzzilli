@@ -694,16 +694,10 @@ public struct JSTyper: Analyzer {
         }
 
         let currentTypeGroup = typeGroups.last!
-        if currentTypeGroup.count == 1 {
-            if let desc = getTypeDescription(of: currentTypeGroup.first!)
-                as? WasmArrayTypeDescription
-            {
-                if desc.elementType == .wasmPackedI16 && desc.mutability == true
-                    && desc.isFinal == true && desc.concreteHeapSupertype == nil
-                {
-                    desc.isCanonicalWasmPackedI16Array = true
-                }
-            }
+        if currentTypeGroup.count == 1,
+            let desc = getTypeDescription(of: currentTypeGroup.first!) as? WasmArrayTypeDescription
+        {
+            desc.isSingletonGroup = true
         }
 
         selfReferences.removeAll()

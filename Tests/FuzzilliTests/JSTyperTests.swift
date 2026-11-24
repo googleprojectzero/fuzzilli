@@ -3292,4 +3292,82 @@ struct JSTyperTests {
             #expect(b.type(of: arraySubclassInstance).Is(.iterable()))
         }
     }
+
+    @Test func testCanonicalMutableArrayTypes() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let externArr = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let funcArr = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmFuncRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let i8Arr = b.wasmDefineTypeGroup {
+                [b.wasmDefineArrayType(elementType: .wasmPackedI8, mutability: true, isFinal: true)]
+            }[0]
+            let i16Arr = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmPackedI16, mutability: true, isFinal: true)
+                ]
+            }[0]
+
+            // Non-canonical variants: multi-type group, non-final, immutable, or subtyped.
+            let nonSingletonGroup = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, isFinal: true),
+                    b.wasmDefineArrayType(
+                        elementType: .wasmPackedI8, mutability: true, isFinal: true),
+                ]
+            }
+            let nonFinal = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, isFinal: false)
+                ]
+            }[0]
+            let immutable = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmPackedI8, mutability: false, isFinal: true)
+                ]
+            }[0]
+            let subtyped = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, superTypeDef: nonFinal,
+                        isFinal: true)
+                ]
+            }[0]
+
+            let externConstraint = GeneratorStub.Constraint(
+                .wasmTypeDef(), .IsWasmCanonicalExternRefArray)
+            let funcConstraint = GeneratorStub.Constraint(
+                .wasmTypeDef(), .IsWasmCanonicalFuncRefArray)
+            let i8Constraint = GeneratorStub.Constraint(
+                .wasmTypeDef(), .IsWasmCanonicalPackedI8Array)
+            let i16Constraint = GeneratorStub.Constraint(.wasmTypeDef(), .IsWasmPackedI16Array)
+
+            #expect(externConstraint.fulfilled(by: b.type(of: externArr)))
+            #expect(funcConstraint.fulfilled(by: b.type(of: funcArr)))
+            #expect(i8Constraint.fulfilled(by: b.type(of: i8Arr)))
+            #expect(i16Constraint.fulfilled(by: b.type(of: i16Arr)))
+
+            #expect(!externConstraint.fulfilled(by: b.type(of: nonSingletonGroup[0])))
+            #expect(!i8Constraint.fulfilled(by: b.type(of: nonSingletonGroup[1])))
+            #expect(!externConstraint.fulfilled(by: b.type(of: nonFinal)))
+            #expect(!i8Constraint.fulfilled(by: b.type(of: immutable)))
+            #expect(!externConstraint.fulfilled(by: b.type(of: subtyped)))
+            #expect(!externConstraint.fulfilled(by: b.type(of: funcArr)))
+        }
+    }
 }

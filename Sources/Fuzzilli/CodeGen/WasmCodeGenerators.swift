@@ -3174,6 +3174,26 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         "WasmCustomDescriptorsStructTypesGenerator", [wasmCustomDescriptorsStructTypesGenerator()]),
 
     CodeGenerator(
+        "WasmJSInteropConfigureAllArrayTypesGenerator",
+        producesComplex: [
+            .init(.wasmTypeDef(), .IsWasmCanonicalExternRefArray),
+            .init(.wasmTypeDef(), .IsWasmCanonicalFuncRefArray),
+            .init(.wasmTypeDef(), .IsWasmCanonicalPackedI8Array),
+        ],
+        useInPrefix: true
+    ) { b in
+        b.wasmDefineTypeGroup {
+            [b.wasmDefineArrayType(elementType: .wasmExternRef(), mutability: true, isFinal: true)]
+        }
+        b.wasmDefineTypeGroup {
+            [b.wasmDefineArrayType(elementType: .wasmFuncRef(), mutability: true, isFinal: true)]
+        }
+        b.wasmDefineTypeGroup {
+            [b.wasmDefineArrayType(elementType: .wasmPackedI8, mutability: true, isFinal: true)]
+        }
+    },
+
+    CodeGenerator(
         "WasmRefGetDescGenerator", inContext: .single(.wasmFunction),
         inputs: .requiredComplex(.init(.wasmTypeDef(), .IsWasmStructWithDescriptor)),
         producesComplex: [.init(.anyNonNullableIndexRef, .IsWasmStruct)]

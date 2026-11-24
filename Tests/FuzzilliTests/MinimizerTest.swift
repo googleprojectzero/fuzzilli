@@ -5153,4 +5153,48 @@ struct MinimizerTests {
             #expect(blockReducerExecs == 6)
         }
     }
+
+    @Test func testWasmTypeGroupReducerPreservesConfigureAllArrayTypes() {
+        let config = Configuration(logLevel: .error, enableCustomDescriptors: true)
+        let fuzzer = makeMockFuzzer(config: config, evaluator: AlwaysAcceptingEvaluator())
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let protosType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmExternRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let funcsType = b.wasmDefineTypeGroup {
+                [
+                    b.wasmDefineArrayType(
+                        elementType: .wasmFuncRef(), mutability: true, isFinal: true)
+                ]
+            }[0]
+            let dataType = b.wasmDefineTypeGroup {
+                [b.wasmDefineArrayType(elementType: .wasmPackedI8, mutability: true, isFinal: true)]
+            }[0]
+            b.buildWasmModule { module in
+                module.addWasmFunction(with: [] => []) { fn, _, _ in
+                    let p = fn.wasmArrayNewFixed(arrayType: protosType, elements: [])
+                    let f = fn.wasmArrayNewFixed(arrayType: funcsType, elements: [])
+                    let d = fn.wasmArrayNewFixed(
+                        arrayType: dataType, elements: [fn.consti32(0)])
+                    let c = fn.wasmRefNull(type: .wasmExternRef())
+                    fn.wasmJSPrototypesConfigureAll(
+                        prototypes: p, functions: f, data: d, constructors: c)
+                    return []
+                }
+            }
+            let program = b.finalize()
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: program.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+            WasmTypeGroupReducer().reduce(with: helper)
+            helper.removeNops()
+
+            #expect(Program(with: helper.code) == program)
+        }
+    }
 }
