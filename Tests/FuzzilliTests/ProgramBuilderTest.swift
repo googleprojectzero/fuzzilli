@@ -5400,6 +5400,66 @@ struct ProgramBuilderTests {
             }
         }
     }
+
+    @Test func testStringShapeGenerator() {
+        // Verify V8 profile builtins for externalize-string extension across all 4 V8 profiles.
+        for profileName in ["v8", "v8Sandbox", "v8holefuzzing", "v8Dumpling"] {
+            let profile = profiles[profileName]!
+            #expect(
+                profile.additionalBuiltins["externalizeString"]
+                    == .function([.plain(.jsString)] => .undefined))
+            #expect(profile.additionalBuiltins["kExternalStringMinOneByteLength"] == .integer)
+            #expect(profile.additionalBuiltins["kExternalStringMinTwoByteLength"] == .integer)
+            #expect(
+                profile.additionalBuiltins["kExternalStringMinOneByteCachedLength"] == .integer)
+            #expect(
+                profile.additionalBuiltins["kExternalStringMinTwoByteCachedLength"] == .integer)
+        }
+
+        let env = JavaScriptEnvironment(
+            additionalBuiltins: v8Profile.additionalBuiltins,
+            additionalObjectGroups: v8Profile.additionalObjectGroups,
+            additionalEnumerations: v8Profile.additionalEnumerations)
+        let fuzzer = makeMockFuzzer(environment: env)
+        fuzzer.sync {
+            // Standalone invocations with a non-string visible variable (no `.jsString` in scope):
+            // each invocation must succeed without crashing, produce exactly one new visible
+            // `.jsString`, avoid `Eval`, and lift cleanly.
+            for _ in 0..<200 {
+                let b = fuzzer.makeBuilder()
+                _ = b.loadInt(42)
+                #expect(b.visibleVariables.count == 1)
+                let numInstrs = b.complete(generator: StringShapeGenerator, withBudget: 10)
+                #expect(numInstrs > 0)
+                #expect(b.visibleVariables.count == 2)
+                #expect(b.type(of: b.visibleVariables[1]) == .jsString)
+                let program = b.finalize()
+                #expect(!program.code.contains { $0.op is Eval })
+                let lifted = fuzzer.lifter.lift(program)
+                #expect(!lifted.isEmpty)
+            }
+
+            // Chained invocations with pre-existing `.jsString` variables (including empty,
+            // 1-char, numeric, and previously shaped strings).
+            let b = fuzzer.makeBuilder()
+            _ = b.loadString("")
+            _ = b.loadString("a")
+            _ = b.loadString("1234")
+            _ = b.loadString("hello")
+            for _ in 0..<50 {
+                let before = b.visibleVariables.count
+                let numInstrs = b.complete(generator: StringShapeGenerator, withBudget: 10)
+                #expect(numInstrs > 0)
+                #expect(b.visibleVariables.count == before + 1)
+                let produced = b.visibleVariables.last!
+                #expect(b.type(of: produced) == .jsString)
+            }
+            let program = b.finalize()
+            #expect(!program.code.contains { $0.op is Eval })
+            let lifted = fuzzer.lifter.lift(program)
+            #expect(!lifted.isEmpty)
+        }
+    }
 }
 
 struct ProgramBuilderRuntimeDataTests {

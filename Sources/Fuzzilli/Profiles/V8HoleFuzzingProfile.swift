@@ -107,12 +107,16 @@ let v8HoleFuzzingProfile = Profile(
         "gc": .function([.opt(gcOptions.instanceType)] => (.undefined | .jsPromise())),
         "d8": .jsD8,
         "Worker": .jsWorkerConstructor,
+        "Realm": .jsD8Realm,
         // via --expose-externalize-string:
-        "externalizeString": .function([.plain(.jsString)] => .jsString),
+        "externalizeString": .function([.plain(.jsString)] => .undefined),
         "isOneByteString": .function([.plain(.jsString)] => .boolean),
         "createExternalizableString": .function([.plain(.jsString)] => .jsString),
         "createExternalizableTwoByteString": .function([.plain(.jsString)] => .jsString),
-        "Realm": .jsD8Realm,
+        "kExternalStringMinOneByteLength": .integer,
+        "kExternalStringMinTwoByteLength": .integer,
+        "kExternalStringMinOneByteCachedLength": .integer,
+        "kExternalStringMinTwoByteCachedLength": .integer,
     ],
 
     additionalObjectGroups: [

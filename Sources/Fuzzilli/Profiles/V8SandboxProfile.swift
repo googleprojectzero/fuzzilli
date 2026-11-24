@@ -590,10 +590,14 @@ let v8SandboxProfile = Profile(
         "d8": .jsD8,
         "Worker": .jsWorkerConstructor,
         // via --expose-externalize-string:
-        "externalizeString": .function([.plain(.jsString)] => .jsString),
+        "externalizeString": .function([.plain(.jsString)] => .undefined),
         "isOneByteString": .function([.plain(.jsString)] => .boolean),
         "createExternalizableString": .function([.plain(.jsString)] => .jsString),
         "createExternalizableTwoByteString": .function([.plain(.jsString)] => .jsString),
+        "kExternalStringMinOneByteLength": .integer,
+        "kExternalStringMinTwoByteLength": .integer,
+        "kExternalStringMinOneByteCachedLength": .integer,
+        "kExternalStringMinTwoByteCachedLength": .integer,
     ],
 
     additionalObjectGroups: [
