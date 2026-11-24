@@ -2464,6 +2464,17 @@ public class ProgramBuilder {
         assert(instr.op is WasmEndTypeGroup)
         assert(context.contains(.wasmTypeGroup))
 
+        // Don't expand singleton rec-groups defining canonical mutable array types required by
+        // compile-time builtins, as adding another type breaks their canonical identity.
+        if instr.inputs.count == 1,
+            let desc = type(of: adopt(instr.input(0))).wasmTypeDefinition?.description
+                as? WasmArrayTypeDescription,
+            desc.isCanonicalBuiltinArrayCandidate
+        {
+            adopt(instr)
+            return
+        }
+
         // We need to update the inputs later, so take note of the visible variables here.
         let oldVisibleVariables = visibleVariables
 

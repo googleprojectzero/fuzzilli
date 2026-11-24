@@ -1139,9 +1139,15 @@ public struct JSTyper: Analyzer {
                 setType(of: instr.input(0), to: .error)
             }
         case .wasmJSPrototypesConfigureAll(_):
-            for i in 0..<3 {
-                if !(tryGetTypeDescription(of: instr.input(i)) is WasmArrayTypeDescription) {
+            let expectedElementTypes: [ILType] = [.wasmExternRef(), .wasmFuncRef(), .wasmPackedI8]
+            for (i, expectedElementType) in expectedElementTypes.enumerated() {
+                guard
+                    let arrayDesc = tryGetTypeDescription(of: instr.input(i))
+                        as? WasmArrayTypeDescription,
+                    arrayDesc.isCanonicalMutableArray(of: expectedElementType)
+                else {
                     setType(of: instr.input(i), to: .error)
+                    continue
                 }
             }
         case .wasmStructNew(_),

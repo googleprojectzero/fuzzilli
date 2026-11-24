@@ -3051,6 +3051,15 @@ class WasmSignatureTypeDescription: WasmTypeDescription {
 }
 
 class WasmArrayTypeDescription: WasmTypeDescription {
+    /// Element types of canonical singleton final mutable arrays required by compile-time
+    /// builtins (`wasm:js-string` and `wasm:js-prototypes`).
+    static let canonicalBuiltinElementTypes: [ILType] = [
+        .wasmPackedI16,
+        .wasmExternRef(),
+        .wasmFuncRef(),
+        .wasmPackedI8,
+    ]
+
     var elementType: ILType
     let mutability: Bool
     // Several compile-time builtins (e.g. "wasm:js-string" and "wasm:js-prototypes") require
@@ -3058,6 +3067,11 @@ class WasmArrayTypeDescription: WasmTypeDescription {
     // We set `isSingletonGroup` on type group finalization when the type group contains only
     // this type.
     var isSingletonGroup: Bool = false
+
+    var isCanonicalBuiltinArrayCandidate: Bool {
+        return mutability && isFinal && concreteHeapSupertype == nil
+            && Self.canonicalBuiltinElementTypes.contains(elementType)
+    }
 
     func isCanonicalMutableArray(of expectedElementType: ILType) -> Bool {
         return isSingletonGroup && mutability && isFinal && concreteHeapSupertype == nil
