@@ -57,7 +57,8 @@ extension ILType {
     public static let jsD8Realm = object(
         ofGroup: "D8Realm",
         // TODO(marja): Add the rest of the methods
-        withMethods: ["create", "createAllowCrossRealmAccess", "current", "eval"]
+        withProperties: ["shared"],
+        withMethods: ["create", "createAllowCrossRealmAccess", "current", "eval"],
     )
 }
 
@@ -115,7 +116,7 @@ public let jsRealmObject = ObjectGroup(
 public let jsD8Realm = ObjectGroup(
     name: "D8Realm",
     instanceType: .jsD8Realm,
-    properties: [:],
+    properties: ["shared": .jsAnything],
     methods: [
         "create": [] => .jsRealmObject,
         "createAllowCrossRealmAccess": [] => .jsRealmObject,
@@ -377,14 +378,34 @@ public let RealmGenerator = CodeGenerator("RealmGenerator", produces: [.jsRealmO
         })
 }
 
+private func setRealmShared(_ b: ProgramBuilder) {
+    // Choose the value before creating a variable for the Realm built-in, to discourage
+    // Realm.shared = Realm.
+    let jsVar = b.randomVariable(ofType: .object()) ?? b.randomJsVariable()
+    let d8Realm = b.createNamedVariable(forBuiltin: "Realm")
+    b.setProperty("shared", of: d8Realm, to: jsVar)
+}
+
+private func getRealmShared(_ b: ProgramBuilder) {
+    let d8Realm = b.createNamedVariable(forBuiltin: "Realm")
+    b.getProperty("shared", of: d8Realm)
+}
+
 public let RealmEvalGenerator = CodeGenerator(
     "RealmEvalGenerator", inputs: .required(.jsRealmObject, .realmCodeString)
-) {
-    b, realm, code in
+) { b, realm, code in
+    withProbability(0.8) {
+        setRealmShared(b)
+    }
+
     let d8Realm = b.createNamedVariable(forBuiltin: "Realm")
     // If we evaluate the same code string twice, the second evaluation might throw. Add a guard
     // with a high probability.
     b.callMethod("eval", on: d8Realm, withArgs: [realm, code], guard: probability(0.9))
+
+    withProbability(0.8) {
+        getRealmShared(b)
+    }
 }
 
 public let RealmCodeStringGenerator = CodeGenerator(
@@ -393,11 +414,19 @@ public let RealmCodeStringGenerator = CodeGenerator(
         GeneratorStub("RealmCodeStringBeginGenerator", provides: [.javascript]) { b in
             b.emit(BeginRealmCodeString())
             b.buildPrefix()
+            withProbability(0.8) {
+                // Read Realm.shared to encourage its use inside the code string.
+                getRealmShared(b)
+            }
         },
         GeneratorStub(
             "RealmCodeStringEndGenerator", inContext: .single([.javascript]),
             produces: [.realmCodeString]
         ) { b in
+            withProbability(0.8) {
+                // Write Realm.shared inside the code string, with the hope that it'll be used outside.
+                setRealmShared(b)
+            }
             b.emit(EndRealmCodeString())
         },
     ])
