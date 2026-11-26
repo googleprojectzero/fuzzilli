@@ -58,7 +58,7 @@ extension ILType {
         ofGroup: "D8Realm",
         // TODO(marja): Add the rest of the methods
         withProperties: ["shared"],
-        withMethods: ["create", "createAllowCrossRealmAccess", "current", "eval"],
+        withMethods: ["create", "createAllowCrossRealmAccess", "current", "eval", "global"],
     )
 }
 
@@ -122,6 +122,7 @@ public let jsD8Realm = ObjectGroup(
         "createAllowCrossRealmAccess": [] => .jsRealmObject,
         "current": [] => .jsRealmObject,
         "eval": [.plain(.jsRealmObject), .plain(.realmCodeString)] => .jsAnything,
+        "global": [.plain(.jsRealmObject)] => .object(),
     ])
 
 public let fastCallables: [(group: ILType, method: String)] = [
@@ -406,6 +407,13 @@ public let RealmEvalGenerator = CodeGenerator(
     withProbability(0.8) {
         getRealmShared(b)
     }
+}
+
+public let RealmGlobalGenerator = CodeGenerator(
+    "RealmGlobalGenerator", inputs: .required(.jsRealmObject), produces: [.object()]
+) { b, realm in
+    let d8Realm = b.createNamedVariable(forBuiltin: "Realm")
+    b.callMethod("global", on: d8Realm, withArgs: [realm])
 }
 
 public let RealmCodeStringGenerator = CodeGenerator(

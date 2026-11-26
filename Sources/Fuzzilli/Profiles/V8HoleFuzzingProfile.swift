@@ -92,6 +92,7 @@ let v8HoleFuzzingProfile = Profile(
         (V8AccessCheckedObjectGenerator, 5),
         (V8SetAccessPolicyGenerator, 5),
         (RealmEvalGenerator, 5),
+        (RealmGlobalGenerator, 5),
         (RealmGenerator, 1),
         (RealmCodeStringGenerator, 1),
     ],
