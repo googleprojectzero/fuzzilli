@@ -1345,7 +1345,7 @@ public class Fuzzer {
         assert(isInitialized)
 
         // Check if we can execute programs
-        var execution = execute(Program(isBundle: false), purpose: .startup)
+        var execution = execute(Program(isBundle: config.generateBundle), purpose: .startup)
         guard case .succeeded = execution.outcome else {
             logger.fatal(
                 "Cannot execute programs (exit code must be zero when no exception was thrown, but execution outcome was \(execution.outcome)). Are the command line flags valid?"

@@ -257,7 +257,8 @@ public class ProgramCoverageEvaluator: ComponentBase, ProgramEvaluator {
             libcoverage.cov_clear_bitmap(&self.context)
         }
 
-        let _ = fuzzer.execute(Program(isBundle: false), purpose: .startup)
+        let _ = fuzzer.execute(
+            Program(isBundle: fuzzer.config.generateBundle), purpose: .startup)
         libcoverage.cov_finish_initialization(&context, shouldTrackEdgeCounts ? 1 : 0)
         logger.info("Initialized, \(context.num_edges) edges")
     }
