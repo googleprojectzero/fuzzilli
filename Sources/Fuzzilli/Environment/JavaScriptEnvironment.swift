@@ -379,6 +379,7 @@ public class JavaScriptEnvironment: ComponentBase {
         registerObjectGroup(.jsArrays)
         registerObjectGroup(.jsArguments)
         registerObjectGroup(.jsIterator)
+        registerObjectGroup(.jsIteratorResult)
         registerObjectGroup(.jsIteratorPrototype)
         registerObjectGroup(.jsIteratorConstructor)
         registerObjectGroup(.jsGenerators)
@@ -1456,12 +1457,18 @@ extension ILType {
     public static let jsIterator =
         ILType.iterable()
         + ILType.object(
-            ofGroup: "Iterator", withProperties: ["value", "done"],
+            ofGroup: "Iterator",
             withMethods: [
                 "next", "return", "throw", "map", "filter", "take", "drop", "flatMap", "reduce",
                 "toArray", "forEach", "some", "every", "find", "join", "includes", "chunks",
                 "windows",
             ])
+
+    /// Type of an iterator result object, returned by next(), return() and throw() of builtin
+    /// iterators and generators. Self-built object literals with "done" and "value" properties
+    /// don't have this type, since the JSTyper assigns them their own object group.
+    public static let jsIteratorResult = ILType.object(
+        ofGroup: "IteratorResult", withProperties: ["done", "value"])
 
     /// Type of the JavaScript Iterator constructor builtin.
     public static let jsIteratorConstructor = ILType.object(
@@ -2388,14 +2395,11 @@ extension ObjectGroup {
     public static let jsIterator = ObjectGroup(
         name: "Iterator",
         instanceType: .jsIterator,
-        properties: [
-            "done": .boolean,
-            "value": .jsAnything,
-        ],
+        properties: [:],
         methods: [
-            "next": [.opt(.jsAnything)] => .object(withProperties: ["done", "value"]),
-            "return": [.opt(.jsAnything)] => .object(withProperties: ["done", "value"]),
-            "throw": [.opt(.jsAnything)] => .object(withProperties: ["done", "value"]),
+            "next": [.opt(.jsAnything)] => .jsIteratorResult,
+            "return": [.opt(.jsAnything)] => .jsIteratorResult,
+            "throw": [.opt(.jsAnything)] => .jsIteratorResult,
             "map": [.function()] => .jsIterator,
             "filter": [.function()] => .jsIterator,
             "take": [.integer] => .jsIterator,
@@ -2436,14 +2440,24 @@ extension ObjectGroup {
         ]
     )
 
+    public static let jsIteratorResult = ObjectGroup(
+        name: "IteratorResult",
+        instanceType: .jsIteratorResult,
+        properties: [
+            "done": .boolean,
+            "value": .jsAnything,
+        ],
+        methods: [:]
+    )
+
     public static let jsGenerators = ObjectGroup(
         name: "Generator",
         instanceType: .jsGenerator,
         properties: [:],
         methods: [
-            "next": [.opt(.jsAnything)] => .object(withProperties: ["done", "value"]),
-            "return": [.opt(.jsAnything)] => .object(withProperties: ["done", "value"]),
-            "throw": [.opt(.jsAnything)] => .object(withProperties: ["done", "value"]),
+            "next": [.opt(.jsAnything)] => .jsIteratorResult,
+            "return": [.opt(.jsAnything)] => .jsIteratorResult,
+            "throw": [.opt(.jsAnything)] => .jsIteratorResult,
         ]
     )
 
@@ -2452,9 +2466,9 @@ extension ObjectGroup {
         instanceType: .jsAsyncGenerator,
         properties: [:],
         methods: [
-            "next": [.opt(.jsAnything)] => .jsPromise(),
-            "return": [.opt(.jsAnything)] => .jsPromise(),
-            "throw": [.opt(.jsAnything)] => .jsPromise(),
+            "next": [.opt(.jsAnything)] => .jsPromise(resolvingTo: .jsIteratorResult),
+            "return": [.opt(.jsAnything)] => .jsPromise(resolvingTo: .jsIteratorResult),
+            "throw": [.opt(.jsAnything)] => .jsPromise(resolvingTo: .jsIteratorResult),
         ]
     )
 

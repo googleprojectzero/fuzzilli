@@ -125,6 +125,60 @@ struct JSTyperTests {
         }
     }
 
+    @Test func testIteratorResultObjects() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let done = b.loadBool(false)
+            let value = b.loadInt(42)
+
+            // Self-built object literals with "done" and "value" aren't iterator result objects,
+            // since they get their own object group.
+            let result = b.buildObjectLiteral { obj in
+                obj.addProperty("done", as: done)
+                obj.addProperty("value", as: value)
+            }
+            #expect(!b.type(of: result).Is(.jsIteratorResult))
+
+            // Builtin iterators aren't iterator result objects.
+            let array = b.createArray(with: [value])
+            let iterator = b.callMethod("keys", on: array)
+            #expect(b.type(of: iterator).Is(.jsIterator))
+            #expect(!b.type(of: iterator).Is(.jsIteratorResult))
+
+            // next() on builtin iterators returns iterator result objects.
+            let next = b.callMethod("next", on: iterator)
+            #expect(b.type(of: next).Is(.jsIteratorResult))
+            #expect(b.type(ofProperty: "done", on: next) == .boolean)
+
+            // next() on generators returns iterator result objects.
+            let generatorFunction = b.buildGeneratorFunction(with: .parameters(n: 0)) { _ in
+                b.yield(value)
+            }
+            let generator = b.callFunction(generatorFunction)
+            #expect(b.type(of: generator).Is(.jsGenerator))
+            let generatorNext = b.callMethod("next", on: generator)
+            #expect(b.type(of: generatorNext).Is(.jsIteratorResult))
+            #expect(b.type(ofProperty: "done", on: generatorNext) == .boolean)
+
+            // next() on async generators returns promises resolving to iterator result objects.
+            let asyncGeneratorFunction = b.buildAsyncGeneratorFunction(with: .parameters(n: 0)) {
+                _ in
+                b.yield(value)
+            }
+            b.buildAsyncFunction(with: .parameters(n: 0)) { _ in
+                let asyncGenerator = b.callFunction(asyncGeneratorFunction)
+                #expect(b.type(of: asyncGenerator).Is(.jsAsyncGenerator))
+                let promise = b.callMethod("next", on: asyncGenerator)
+                #expect(b.type(of: promise).Is(.jsPromise(resolvingTo: .jsIteratorResult)))
+                let asyncGeneratorNext = b.await(promise)
+                #expect(b.type(of: asyncGeneratorNext).Is(.jsIteratorResult))
+                #expect(b.type(ofProperty: "done", on: asyncGeneratorNext) == .boolean)
+            }
+        }
+    }
+
     @Test func testObjectTypeInference() {
         let fuzzer = makeMockFuzzer()
         fuzzer.sync {
