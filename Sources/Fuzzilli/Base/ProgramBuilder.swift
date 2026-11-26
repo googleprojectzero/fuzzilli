@@ -3975,15 +3975,15 @@ public class ProgramBuilder {
     @discardableResult
     public func buildWorkerFunction(
         with descriptor: SubroutineDescriptor, named functionName: String? = nil,
-        defaultValues: [Variable] = [],
         _ body: ([Variable]) -> Void
     ) -> Variable {
-        assert(descriptor.parameters.numDefaultParameters == defaultValues.count)
+        if descriptor.parameters.numDefaultParameters > 0 {
+            fatalError("Worker functions can't have default parameters")
+        }
         setParameterTypesForNextSubroutine(descriptor.parameterTypes)
         let instr = emit(
             BeginWorkerFunction(
-                parameters: descriptor.parameters, functionName: functionName),
-            withInputs: defaultValues)
+                parameters: descriptor.parameters, functionName: functionName))
         bodyWithRecursionGuard(instr.output) { body(Array(instr.innerOutputs)) }
         emit(EndWorkerFunction())
         return instr.output
