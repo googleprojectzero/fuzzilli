@@ -1118,16 +1118,12 @@ if parallelImport, let importJob = fuzzer.sync(do: { fuzzer.currentImportJob }) 
     // Import the corpus in parallel with temporary import workers while the main instance is idle.
     // Afterwards, the main instance starts fuzzing and the workers start right away, as the corpus
     // is complete at that point. They receive it when they synchronize with the main instance.
-    // The periodic statistics of the (idle) main instance are only printed after the import, while
-    // the importer logs the progress of the import.
-    fuzzer.sync {
-        ui.isStatisticsOutputSuspended = true
-    }
+    // During the import, the periodic statistics of the main instance show the import workers as
+    // connected nodes, so e.g. the executions per second are those of the import.
     parallelImporter = ParallelCorpusImporter(
         parent: fuzzer, importQueue: importJob.queue, importMode: importJob.importMode,
         numWorkers: numJobs, makeWorker: makeImportWorker)
     parallelImporter!.start {
-        ui.isStatisticsOutputSuspended = false
         fuzzer.start(runUntil: exitCondition)
         DispatchQueue.main.async {
             startWorkers(withDelay: false)

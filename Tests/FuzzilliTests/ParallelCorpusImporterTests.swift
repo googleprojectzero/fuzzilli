@@ -45,6 +45,31 @@ private class MarkerScriptRunner: ScriptRunner {
     }
 }
 
+/// A script runner that succeeds after the given delay, simulating slow executions.
+private class SlowScriptRunner: ScriptRunner {
+    var processArguments: [String] = []
+    var env: [(String, String)] = []
+    let delay: TimeInterval
+
+    init(delay: TimeInterval) {
+        self.delay = delay
+    }
+
+    func run(_ script: String, withTimeout timeout: UInt32) -> Execution {
+        Thread.sleep(forTimeInterval: delay)
+        return MockExecution(
+            outcome: .succeeded, stdout: "", stderr: "", fuzzout: "", execTime: delay)
+    }
+
+    func setEnvironmentVariable(_ key: String, to value: String) {}
+
+    func initialize(with fuzzer: Fuzzer) {}
+
+    var isInitialized: Bool {
+        return true
+    }
+}
+
 @Suite struct ParallelCorpusImporterTests {
     private static let baseFuzzer = makeMockFuzzer()
 
@@ -70,6 +95,8 @@ private class MarkerScriptRunner: ScriptRunner {
         var completedImports = 0
         var crashes = 0
         var differentials = 0
+        var connectedNodes = 0
+        var disconnectedNodes = 0
     }
 
     /// Creates an initialized parent with a corpus import of the given programs scheduled on it.
@@ -92,6 +119,12 @@ private class MarkerScriptRunner: ScriptRunner {
             }
             parent.registerEventListener(for: parent.events.DifferentialFound) { _ in
                 counts.differentials += 1
+            }
+            parent.registerEventListener(for: parent.events.ChildNodeConnected) { _ in
+                counts.connectedNodes += 1
+            }
+            parent.registerEventListener(for: parent.events.ChildNodeDisconnected) { _ in
+                counts.disconnectedNodes += 1
             }
             parent.scheduleCorpusImport(queue, importMode: .full)
             parent.initialize()
@@ -161,15 +194,52 @@ private class MarkerScriptRunner: ScriptRunner {
         #expect(referenceDone.wait(timeout: .now() + 60) == .success)
         #expect(referenceStatistics.totalExecs == UInt64(programs.count))
 
-        let (parent, queue, _) = makeParent(importing: programs)
+        let (parent, queue, counts) = makeParent(importing: programs)
         _ = runParallelImport(on: parent, importing: queue, numWorkers: 4)
 
         parent.sync {
             // The parent didn't execute anything itself, but adopted the executions of the import
-            // workers, which are no longer counted as connected nodes.
+            // workers, which were connected as child nodes during the import and are no longer
+            // counted as such.
             let statistics = Statistics.instance(for: parent)!.compute()
             #expect(statistics.totalExecs == referenceStatistics.totalExecs)
             #expect(statistics.numChildNodes == 0)
+            #expect(counts.connectedNodes > 0)
+            #expect(counts.connectedNodes == counts.disconnectedNodes)
+        }
+    }
+
+    @Test func testLiveStatisticsDuringImport() {
+        let programs = makePrograms(100)
+        let (parent, queue, counts) = makeParent(importing: programs)
+        // With two import workers, the import takes at least a second.
+        let importer = ParallelCorpusImporter(
+            parent: parent, importQueue: queue, importMode: .full, numWorkers: 2
+        ) { instanceId in
+            makeMockFuzzer(
+                config: Configuration(logLevel: .error, instanceId: instanceId),
+                runner: SlowScriptRunner(delay: 0.02), initialize: false)
+        }
+        let done = DispatchSemaphore(value: 0)
+        importer.start { done.signal() }
+
+        // Let the import workers execute some programs, then hand their statistics to the parent,
+        // which happens through the workers' and then the parent's queue.
+        Thread.sleep(forTimeInterval: 0.3)
+        importer.updateStatistics()
+        Thread.sleep(forTimeInterval: 0.2)
+        let liveStatistics = parent.sync { Statistics.instance(for: parent)!.compute() }
+        #expect(liveStatistics.numChildNodes == 2)
+        #expect(liveStatistics.totalExecs > 0)
+        #expect(liveStatistics.totalExecs < UInt64(programs.count))
+
+        #expect(done.wait(timeout: .now() + 60) == .success)
+        parent.sync {
+            let statistics = Statistics.instance(for: parent)!.compute()
+            #expect(statistics.numChildNodes == 0)
+            #expect(statistics.totalExecs == UInt64(programs.count))
+            #expect(counts.connectedNodes == 2)
+            #expect(counts.disconnectedNodes == 2)
         }
     }
 

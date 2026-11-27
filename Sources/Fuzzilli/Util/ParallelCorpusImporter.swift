@@ -18,9 +18,11 @@ import Foundation
 /// symmetric import workers.
 ///
 /// The import workers are regular fuzzer instances with only a `Statistics` module. They import
-/// programs from the parent's shared import queue in the regular `.corpusImport` state. Once all of
-/// them are done, their states are merged, the parent adopts the merged state (which completes its
-/// corpus import) as well as their execution statistics, and the import workers are shut down.
+/// programs from the parent's shared import queue in the regular `.corpusImport` state. During the
+/// import, they are child nodes of the parent's `Statistics` module, which periodically receives their
+/// statistics. Once all of them are done, their states are merged, the parent adopts the merged state
+/// (which completes its corpus import) as well as their final statistics, and the import workers are
+/// shut down.
 ///
 /// The parent itself doesn't import any programs: it must be initialized, but must not be started
 /// before the parallel import is complete.
@@ -33,6 +35,12 @@ public class ParallelCorpusImporter {
 
     /// Interval in which the progress of the import is logged.
     private static let progressLogInterval = 1 * Minutes
+
+    /// Interval in which the statistics of the import workers are handed to the parent. This is a
+    /// fraction of the interval in which the workers' Statistics modules update their executions per
+    /// second (30s) and in which the statistics are typically printed (1 minute), so that the printed
+    /// statistics are reasonably up to date.
+    private static let statisticsUpdateInterval = 15 * Seconds
 
     private let parent: Fuzzer
     private let importQueue: ThreadSafeImportQueue
@@ -93,6 +101,7 @@ public class ParallelCorpusImporter {
                 }
             }
             scheduleProgressLog()
+            scheduleStatisticsUpdates()
         }
 
         let group = DispatchGroup()
@@ -126,8 +135,9 @@ public class ParallelCorpusImporter {
     /// Returns false if the worker can't join the import because the queue was already depleted by the
     /// other import workers. In that case, the worker is shut down right away.
     private func setUp(_ worker: Fuzzer, onCompletion: @escaping () -> Void) -> Bool {
-        // Collect the execution statistics of the import, which the parent adopts once the worker is
-        // done. The worker doesn't fuzz, so the periodic mutator statistics would be meaningless.
+        // Collect the execution statistics of the import, which are handed to the parent periodically
+        // and once the worker is done. The worker doesn't fuzz, so the periodic mutator statistics
+        // would be meaningless.
         worker.addModule(Statistics(printsPeriodicStatistics: false))
 
         // The import workers have neither a Storage nor a ThreadChild module, so forward crashes and log
@@ -155,10 +165,10 @@ public class ParallelCorpusImporter {
             } catch {
                 self.logger.fatal("Failed to export the state of an import worker: \(error)")
             }
-            // The statistics are handed to the parent before the completion is signaled, so that the
-            // parent has adopted them (on its serial queue) before it completes its corpus import.
+            // The final statistics are handed to the parent before the completion is signaled, so that
+            // the parent has adopted them (on its serial queue) before it completes its corpus import.
             let statistics = Statistics.instance(for: worker)!.compute()
-            parent.async { self.adoptStatistics(statistics, of: workerId) }
+            parent.async { self.adoptFinalStatistics(statistics, of: workerId) }
             self.lock.async {
                 self.exportedStates.append(state)
                 onCompletion()
@@ -171,18 +181,49 @@ public class ParallelCorpusImporter {
             worker.shutdown(reason: .finished)
             return false
         }
+        // The worker is a child node of the parent's Statistics module for the duration of the import.
+        // This is enqueued on the parent's queue before any of the worker's statistics.
+        parent.async { parent.dispatchEvent(parent.events.ChildNodeConnected, data: workerId) }
         worker.initialize()
         return true
     }
 
-    /// Lets the parent adopt the final statistics of an import worker, like those of a child node that
-    /// has disconnected: its cumulative values (e.g. the total number of executions) are added to the
-    /// parent's global statistics, while its averages aren't. Must be called on the parent's queue.
-    private func adoptStatistics(_ statistics: Fuzzilli_Protobuf_Statistics, of workerId: UUID) {
-        guard let parentStatistics = Statistics.instance(for: parent) else { return }
-        parent.dispatchEvent(parent.events.ChildNodeConnected, data: workerId)
-        parentStatistics.importData(statistics, from: workerId)
+    /// Hands the current statistics of all running import workers to the parent, so that its global
+    /// statistics reflect the import (e.g. the executions per second of all import workers).
+    func updateStatistics() {
+        let parent = self.parent
+        let workers = lock.sync { self.workers }
+        for worker in workers {
+            let workerId = worker.id
+            // Skipped if the worker has already shut down. If it shuts down afterwards, its final
+            // statistics follow on the parent's queue.
+            worker.async {
+                let statistics = Statistics.instance(for: worker)!.compute()
+                parent.async {
+                    Statistics.instance(for: parent)?.importData(statistics, from: workerId)
+                }
+            }
+        }
+    }
+
+    /// Lets the parent adopt the final statistics of an import worker and disconnects it from the
+    /// parent's Statistics module. The cumulative values of a disconnected node (e.g. the total number
+    /// of executions) remain part of the parent's global statistics, while its averages don't. Must be
+    /// called on the parent's queue.
+    private func adoptFinalStatistics(_ statistics: Fuzzilli_Protobuf_Statistics, of workerId: UUID)
+    {
+        Statistics.instance(for: parent)?.importData(statistics, from: workerId)
         parent.dispatchEvent(parent.events.ChildNodeDisconnected, data: workerId)
+    }
+
+    /// Periodically hands the statistics of the import workers to the parent. Must be called on the
+    /// parent's queue.
+    private func scheduleStatisticsUpdates() {
+        parent.timers.runAfter(Self.statisticsUpdateInterval) { [weak self] in
+            guard let self, !self.isComplete else { return }
+            self.updateStatistics()
+            self.scheduleStatisticsUpdates()
+        }
     }
 
     /// Periodically logs the progress of the import. Must be called on the parent's queue.
