@@ -17,17 +17,18 @@ import Foundation
 /// Imports the corpus scheduled on a fuzzer instance (the "parent") in parallel, using temporary,
 /// symmetric import workers.
 ///
-/// The import workers are regular fuzzer instances without any modules. They import programs from
-/// the parent's shared import queue in the regular `.corpusImport` state. Once all of them are done,
-/// their states are merged, the parent adopts the merged state (which completes its corpus import),
-/// and the import workers are shut down.
+/// The import workers are regular fuzzer instances with only a `Statistics` module. They import
+/// programs from the parent's shared import queue in the regular `.corpusImport` state. Once all of
+/// them are done, their states are merged, the parent adopts the merged state (which completes its
+/// corpus import) as well as their execution statistics, and the import workers are shut down.
 ///
 /// The parent itself doesn't import any programs: it must be initialized, but must not be started
 /// before the parallel import is complete.
 ///
 /// Only corpora whose exported state is a plain list of programs (i.e. `BasicCorpus`) are supported.
 public class ParallelCorpusImporter {
-    /// Creates the (uninitialized) import worker with the given instance id.
+    /// Creates the (uninitialized) import worker with the given instance id. The importer adds the
+    /// `Statistics` module to it.
     public typealias WorkerFactory = (_ instanceId: Int) -> Fuzzer
 
     /// Interval in which the progress of the import is logged.
@@ -125,6 +126,10 @@ public class ParallelCorpusImporter {
     /// Returns false if the worker can't join the import because the queue was already depleted by the
     /// other import workers. In that case, the worker is shut down right away.
     private func setUp(_ worker: Fuzzer, onCompletion: @escaping () -> Void) -> Bool {
+        // Collect the execution statistics of the import, which the parent adopts once the worker is
+        // done. The worker doesn't fuzz, so the periodic mutator statistics would be meaningless.
+        worker.addModule(Statistics(printsPeriodicStatistics: false))
+
         // The import workers have neither a Storage nor a ThreadChild module, so forward crashes and log
         // messages to the parent, like regular workers do. Unlike regular workers, they also forward
         // differentials: in a sequential import, the main instance would find them itself, so they
@@ -150,6 +155,10 @@ public class ParallelCorpusImporter {
             } catch {
                 self.logger.fatal("Failed to export the state of an import worker: \(error)")
             }
+            // The statistics are handed to the parent before the completion is signaled, so that the
+            // parent has adopted them (on its serial queue) before it completes its corpus import.
+            let statistics = Statistics.instance(for: worker)!.compute()
+            parent.async { self.adoptStatistics(statistics, of: workerId) }
             self.lock.async {
                 self.exportedStates.append(state)
                 onCompletion()
@@ -164,6 +173,16 @@ public class ParallelCorpusImporter {
         }
         worker.initialize()
         return true
+    }
+
+    /// Lets the parent adopt the final statistics of an import worker, like those of a child node that
+    /// has disconnected: its cumulative values (e.g. the total number of executions) are added to the
+    /// parent's global statistics, while its averages aren't. Must be called on the parent's queue.
+    private func adoptStatistics(_ statistics: Fuzzilli_Protobuf_Statistics, of workerId: UUID) {
+        guard let parentStatistics = Statistics.instance(for: parent) else { return }
+        parent.dispatchEvent(parent.events.ChildNodeConnected, data: workerId)
+        parentStatistics.importData(statistics, from: workerId)
+        parent.dispatchEvent(parent.events.ChildNodeDisconnected, data: workerId)
     }
 
     /// Periodically logs the progress of the import. Must be called on the parent's queue.

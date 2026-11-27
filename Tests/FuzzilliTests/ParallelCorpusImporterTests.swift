@@ -80,6 +80,7 @@ private class MarkerScriptRunner: ScriptRunner {
         let queue = ThreadSafeImportQueue(programs)
         let counts = EventCounts()
         parent.sync {
+            parent.addModule(Statistics())
             parent.registerEventListener(for: parent.events.InterestingProgramFound) { _ in
                 counts.interestingPrograms += 1
             }
@@ -136,6 +137,39 @@ private class MarkerScriptRunner: ScriptRunner {
             #expect(Set(parent.corpus.allPrograms().map { $0.id }) == Set(programs.map { $0.id }))
             #expect(counts.interestingPrograms == programs.count)
             #expect(counts.completedImports == 1)
+        }
+    }
+
+    @Test func testExecutionStatisticsOfImportWorkersAreAdopted() {
+        let programs = makePrograms(20)
+
+        // Import the same programs sequentially on a single instance as a reference.
+        let reference = makeMockFuzzer(config: Configuration(logLevel: .error), initialize: false)
+        let referenceDone = DispatchSemaphore(value: 0)
+        var referenceStatistics = Fuzzilli_Protobuf_Statistics()
+        reference.sync {
+            reference.addModule(Statistics())
+            reference.registerEventListener(for: reference.events.CorpusImportComplete) {
+                referenceStatistics = Statistics.instance(for: reference)!.compute()
+                reference.shutdown(reason: .finished)
+                referenceDone.signal()
+            }
+            reference.scheduleCorpusImport(ThreadSafeImportQueue(programs), importMode: .full)
+            reference.initialize()
+            reference.start()
+        }
+        #expect(referenceDone.wait(timeout: .now() + 60) == .success)
+        #expect(referenceStatistics.totalExecs == UInt64(programs.count))
+
+        let (parent, queue, _) = makeParent(importing: programs)
+        _ = runParallelImport(on: parent, importing: queue, numWorkers: 4)
+
+        parent.sync {
+            // The parent didn't execute anything itself, but adopted the executions of the import
+            // workers, which are no longer counted as connected nodes.
+            let statistics = Statistics.instance(for: parent)!.compute()
+            #expect(statistics.totalExecs == referenceStatistics.totalExecs)
+            #expect(statistics.numChildNodes == 0)
         }
     }
 

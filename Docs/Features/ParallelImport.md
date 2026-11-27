@@ -181,6 +181,7 @@ sequenceDiagram
 | Edge cases ([section 4](#4-design-a-resolved-concurrency-edge-cases-and-error-scenarios)) | Items 2–4, 9, 11, 12, 14 and 16 needed dedicated fixes | Mostly don't arise |
 | Engine processes | N workers import and then fuzz with the same processes | N import engines are torn down, then N regular worker engines are spawned (a few seconds of extra startup); the main instance's engine idles during the import |
 | How workers get the merged state | Dedicated merged-state message | Existing `.sync` message |
+| Statistics during the import | The importing workers are regular nodes with their own `Statistics` modules, so execution statistics are aggregated as usual | The main instance is idle, so its periodic statistics are suspended; the import workers' execution statistics aren't aggregated (see [section 5](#statistics)) |
 | Rarity merging (CL 3) | Needs an extra exchange in the barrier protocol (or central capping) | Plain function calls in the helper (see [section 2](#applicability-to-design-a-and-design-b)) |
 | Diversity (CL 4) | Planning at the barrier; per-worker payloads in the merged-state message | Planning in the helper; assignments handed to the workers when they are created (see [section 3](#applicability-to-design-a-and-design-b-1)) |
 | Modularity | Spread across `Fuzzer`, `Sync`, `ThreadSync` and `main` | One helper file (`ParallelCorpusImporter`), a small `Fuzzer` API, and orchestration in `main` |
@@ -525,12 +526,11 @@ During development and stress-testing of the Design A coordination flow (CL 2A),
 ### 5. Design B: Short-Lived Import Workers
 
 #### Components
-- **`ParallelCorpusImporter`** (`Sources/Fuzzilli/Util/ParallelCorpusImporter.swift`): `ParallelCorpusImporter(parent:numWorkers:makeWorker:)` creates the import workers through an injected factory (the profile-specific `makeFuzzer` and the worker configuration live in `main.swift`). `start(completion:)` runs the import, merges the states, lets the parent adopt the merged state, forwards events and shuts the import workers down; `completion` is invoked on the parent's queue afterwards. All coordination logic of the parallel import lives here.
+- **`ParallelCorpusImporter`** (`Sources/Fuzzilli/Util/ParallelCorpusImporter.swift`): `ParallelCorpusImporter(parent:importQueue:importMode:numWorkers:makeWorker:)` is created for the single corpus import scheduled on the parent (its shared queue and mode, which are fixed for the lifetime of the importer) and creates the import workers through an injected factory (the profile-specific `makeFuzzer` and the worker configuration live in `main.swift`). `start(completion:)` runs the import, merges the states, lets the parent adopt the merged state, forwards events and shuts the import workers down; `completion` is invoked on the parent's queue afterwards. All coordination logic of the parallel import lives here.
 - **`Fuzzer` API:**
   - `finishCorpusImport(adopting:)` completes the current corpus import with an external state: it imports the merged corpus and coverage, dispatches `InterestingProgramFound` for the programs of the resulting corpus, and runs the regular completion path of a corpus import (summary from the shared queue's statistics, `CorpusImportComplete`, transition from `.corpusImport` to `.fuzzing`).
-  - `currentImportMode` returns the mode of the active corpus import (next to the existing `currentImportQueue`), so the import workers import in the same mode.
   - `scheduleCorpusImport(_:importMode:reportsStatistics:)`: the import workers pass `reportsStatistics: false`, so that only the main instance prints the summary (and a possible warning about a high failure rate) for the whole import.
-- **`main.swift`:** if `--parallelImport` is set and a corpus import is scheduled (with `--resume` or `--importCorpus`), runs the helper between the main instance's startup tests and `fuzzer.start()`. The completion handler starts the main instance and then the regular workers without delay. The import workers are created by `makeImportWorker(instanceId:)` and, like the regular workers, are part of the shutdown group, so that the process only exits once they have shut down. Without the flag, or without a scheduled import, the startup sequence is unchanged.
+- **`main.swift`:** if `--parallelImport` is set and a corpus import is scheduled (with `--resume` or `--importCorpus`), runs the helper between the main instance's startup tests and `fuzzer.start()`. The queue and mode of the import are taken from the main instance's `currentImportJob`. The periodic statistics output of `TerminalUI` is suspended during the import (see [Statistics](#statistics)). The completion handler resumes it, starts the main instance and then the regular workers without delay. The import workers are created by `makeImportWorker(instanceId:)` and, like the regular workers, are part of the shutdown group, so that the process only exits once they have shut down. Without the flag, or without a scheduled import, the startup sequence is unchanged.
 
 #### Startup Tests and Ordering
 Today, only the main instance runs startup tests (`fuzzer.initialize()`, then `runStartupTests`, then `start`); in-process workers never run them. The startup tests do two things:
@@ -545,9 +545,17 @@ An alternative would be to initialize the main instance only after the import an
 - **Event forwarding:** The import workers have no `Storage` and no `ThreadChild`. Like the regular workers, they forward crashes to the parent, which re-executes them through `importCrash()` (so `Storage` stores them), and their log messages, which are dispatched as the parent's `Log` event. Unlike the regular workers, they also forward differentials (the `DifferentialFound` event is dispatched on the parent as is, since the import worker has already determined whether the differential is deterministic): in a sequential import, the main instance finds them itself, so they shouldn't get lost in a parallel one. The import workers use the worker log level.
 - **Progress:** The main instance isn't started during the import, so the periodic progress log in `fuzzOne()` doesn't run. Instead, the helper logs the progress from the shared queue every minute, using a timer on the main instance. `TerminalUI` shows the import progress unchanged, since the main instance is in `.corpusImport` with a job on the shared queue.
 - **Shutdown:** If the main instance shuts down during the import (e.g. when the import is aborted), the helper shuts down all import workers.
-- **Teardown:** Each import worker is shut down right after exporting its state. The REPRL script runner terminates its engine process on `Shutdown`. Whether the `Fuzzer` instances are fully deallocated afterwards still needs to be measured; a one-time leak of N instances at startup would be acceptable.
+- **Teardown:** Each import worker is shut down right after exporting its state. Shutting down a fuzzer also shuts down its components, which terminates the engine process of the REPRL script runner. Whether the `Fuzzer` instances are fully deallocated afterwards still needs to be measured; a one-time leak of N instances at startup would be acceptable.
 - **Merging:** Any failure to decode a state or to encode the merged state is fatal (see item 5 in [section 4](#4-design-a-resolved-concurrency-edge-cases-and-error-scenarios)).
 - **Not implemented yet:** A liveness check like item 14 in [section 4](#4-design-a-resolved-concurrency-edge-cases-and-error-scenarios) (periodically logging how many import workers are still running and terminating after a generous timeout) could be added as a follow-up.
+
+#### Statistics
+1. **Statistics of the idle main instance:** The main instance is initialized (for its startup tests) but not started during the import, so all of its own statistics stay at zero; only its state (the import progress of the shared queue) and its uptime are meaningful. Therefore, `TerminalUI` doesn't print the periodic statistics during the import (`isStatisticsOutputSuspended`), and resumes them once the main instance has adopted the merged state. In the meantime, the helper logs the import progress every minute, and the final import summary reports the outcomes of all import workers from the shared queue's statistics. Letting the `Statistics` module join the main instance only after the import isn't possible without changing the module system, as modules must be added before a fuzzer is initialized.
+2. **Global averages after the import:** When a worker connects, the `Statistics` module of the main instance used to add an empty placeholder for it, which counted as an active node in all averages until the worker sent its first statistics (after it has synchronized with the main instance). As all regular workers connect at once after a parallel import, a statistics output in that window could report heavily distorted global averages (e.g. a global average corpus size of about a third of the actual size). Since B5, nodes are only taken into account once they have sent statistics. This also applies to the default mode, where the effect is rarer as workers connect one by one.
+3. **Statistics of the import workers:** The import workers have their own `Statistics` modules (without the periodic mutator statistics, which would be meaningless as they don't fuzz). When an import worker completes its import, the helper hands its final statistics to the main instance's `Statistics` module as those of a transient child node (`ChildNodeConnected`, `importData(_:from:)`, `ChildNodeDisconnected`). The module already sums the cumulative fields of inactive nodes and only averages over active ones, which is exactly right for import workers that finish and go away.
+   - *What it adds:* the total number of executions of the import (including fixup attempts and minimization), so that `Total Execs` matches a sequential import, as well as the aspect intersection count. The ordering is guaranteed by the main instance's serial queue: the statistics are handed over before the completion of the worker is signaled, so they are adopted before the main instance completes its corpus import.
+   - *What it doesn't add:* The correctness and timeout rates as well as the valid and total sample counts are only updated by the fuzzing engines during fuzzing, not during any corpus import (also not during a sequential one), so they remain empty either way. The import outcomes (successfully executed, imported, failed, timed out, fixups) are aggregated across all import workers in the shared queue and reported in the final import summary. Interesting samples, crashes and differentials aren't merged, as the main instance counts them when adopting the merged corpus and when handling the forwarded events. The moving averages of the import workers (average execution time, fuzzer and minimization overhead) can't be merged into the main instance's own moving averages; they start empty after the import and fill up within the first 1000 executions of fuzzing, whereas after a sequential import they are seeded with the last import executions.
+   - In Design A, the importing workers are regular nodes with their own `Statistics` modules, so their execution statistics are aggregated as usual.
 
 #### What Design B Doesn't Need
 - No new fuzzer states.
@@ -557,7 +565,7 @@ An alternative would be to initialize the main instance only after the import an
 #### Trade-offs
 - The N import engine processes are torn down and N regular worker engine processes are spawned afterwards, which adds a few seconds of startup time.
 - The regular workers only start after the import. As their corpus is complete at that point, they start immediately instead of waiting for `--workerDelay`.
-- The statistics of the import workers (e.g. execution counts) aren't aggregated by the `Statistics` module yet; the import summary comes from the shared queue.
+- The periodic statistics output is suspended during the import, and the live execution statistics of the import workers (e.g. executions per second) aren't shown; only their final cumulative statistics are adopted by the main instance, and the import summary comes from the shared queue (see [Statistics](#statistics)).
 - Like in Design A, programs imported in parallel on different import workers can cover the same edges, so the merged corpus can be somewhat larger than after a sequential import.
 
 ---
@@ -572,13 +580,14 @@ Status: ✅ landed, 🔍 in review, 📝 planned.
 
 ```mermaid
 flowchart TD
-    CL1["CL 1: Shared import queue ✅"] --> P["Preparatory CLs P1–P7 ✅ / 🔍"]
-    P --> DOC["Design doc with both designs 🔍"]
+    CL1["CL 1: Shared import queue ✅"] --> P["Preparatory CLs P1–P7 ✅"]
+    P --> DOC["Design doc with both designs ✅"]
     DOC --> A["CL 2A: Design A 🔍"]
-    DOC --> BR["B1–B4: Design B refactorings 🔍"]
+    DOC --> BR["B1–B5: Design B preparatory CLs 🔍"]
     BR --> B["CL 2B: Design B 🔍"]
+    B --> BF["2B.1–2B.3: Design B follow-ups 🔍"]
     A --> X{"Decision"}
-    B --> X
+    BF --> X
     X --> CL3["CL 3: Rarity merging 📝"]
     X --> CL4["CL 4: Sample diversity 📝"]
     CL3 --> CL5["CL 5: Rarity telemetry 📝"]
@@ -608,9 +617,9 @@ These stand-alone changes are needed by both designs and land ahead of the imple
 | P4 | Track the corpus import statistics in the shared import queue, so all jobs sharing a queue report cluster-wide totals (`a24e36f4`) | ✅ |
 | P5 | Tests for the initial synchronization of `ThreadSync` workers, with shared `ThreadSync` test helpers (`d1038f4b`) | ✅ |
 | P6 | Extract the worker initialization in `main.swift` into `initializeWorker()` (`a35bc185`) | ✅ |
-| P7 | Add `ProgramCoverageEvaluator.mergeCoverageStates()` and `SerializedStateHeader` (single definition of the serialized coverage state's header), with `ProgramCoverageEvaluatorTests.swift` | 🔍 |
+| P7 | Add `ProgramCoverageEvaluator.mergeCoverageStates()` and `SerializedStateHeader` (single definition of the serialized coverage state's header), with `ProgramCoverageEvaluatorTests.swift` (`c566d1f2`) | ✅ |
 
-This design document update (treating both designs as alternatives) also lands ahead of the implementation CLs, so that CL 2A and CL 2B can be reviewed side by side on top of it.
+The design document update treating both designs as alternatives also landed ahead of the implementation CLs (`ebd2138c`), so that CL 2A and CL 2B can be reviewed side by side on top of it.
 
 ### Design A
 
@@ -628,22 +637,30 @@ This design document update (treating both designs as alternatives) also lands a
 
 ### Design B
 
-#### Preparatory Refactorings B1–B4 🔍
-Zero-impact refactorings that make the Design B implementation small. Each can land on its own:
+#### Preparatory CLs B1–B5 🔍
+Zero-impact refactorings (B1–B4) and a statistics fix (B5) that make the Design B implementation small. Each can land on its own:
 - **B1:** Extract the construction of the worker `Configuration` in `main.swift` into `makeWorkerConfig(instanceId:)`, so that the import workers can be created the same way as the regular workers.
 - **B2:** Move the fuzzer state export and import from `DistributedFuzzingNode` into `Fuzzer` (`exportState()`, `importState(_:)` and `supportsFastStateSynchronization`); `Sync.swift` delegates to them. This gives `Sync.swift` and the helper a single implementation (Design A's merge could use it as well). Tested in `FuzzerStateTests.swift`.
 - **B3:** Extract the completion of a corpus import from `Fuzzer.fuzzOne()` (summary, `CorpusImportComplete`, transition to `.fuzzing`) into a `finishCorpusImport()` method, so it can be reused when an import is completed with an external state.
 - **B4:** Separate the setup of the main instance from `fuzzer.start()` in `main.swift`, and move creating and starting the workers into `startWorkers()`, so that the parallel import can run between the startup tests and the start.
+- **B5:** Exclude connected nodes that haven't sent any statistics yet from the global statistics (see [Statistics](#statistics), item 2). Not specific to Design B, but most visible there, as all workers connect at once after the import. Tested in `StatisticsTests.swift`.
 
 #### CL 2B: Short-Lived Import Workers 🔍
-- **Files:** `Sources/Fuzzilli/Util/ParallelCorpusImporter.swift` (New file), `Sources/Fuzzilli/Fuzzer.swift`, `Sources/FuzzilliCli/main.swift`, `Tests/FuzzilliTests/ParallelCorpusImporterTests.swift` (New file)
+- **Files:** `Sources/Fuzzilli/Util/ParallelCorpusImporter.swift` (New file), `Sources/Fuzzilli/Fuzzer.swift`, `Sources/FuzzilliCli/main.swift`, `Sources/FuzzilliCli/TerminalUI.swift`, `Tests/FuzzilliTests/ParallelCorpusImporterTests.swift` (New file)
 - **Changes:**
   - **CLI Flag:** Introduce the `--parallelImport` flag (off by default), and reject unsupported combinations (non-basic corpora, network instance types), like in CL 2A. Only `main.swift` needs the flag, so there's no configuration option for it.
   - **Import Helper:** Implement `ParallelCorpusImporter` (see [section 5](#5-design-b-short-lived-import-workers)): create N import workers through an injected factory, schedule the shared queue on them, wait for all of them, merge their states (using `mergeCoverageStates` and the strict error handling of item 5), let the parent adopt the merged state, forward crashes, differentials and log messages to the parent, log the progress, and shut the import workers down.
-  - **Fuzzer API:** `finishCorpusImport(adopting:)` to complete the parent's corpus import with the merged state (importing corpus and coverage, dispatching `InterestingProgramFound` for persistence as in item 7, and running the regular completion path from B3), `currentImportMode`, and the `reportsStatistics` parameter of `scheduleCorpusImport(_:importMode:reportsStatistics:)`.
+  - **Fuzzer API:** `finishCorpusImport(adopting:)` to complete the parent's corpus import with the merged state (importing corpus and coverage, dispatching `InterestingProgramFound` for persistence as in item 7, and running the regular completion path from B3), `currentImportJob` (exposing the queue and mode of the scheduled import, next to the existing `currentImportQueue`) and the `reportsStatistics` parameter of `scheduleCorpusImport(_:importMode:reportsStatistics:)`.
   - **Flag Protection:** In `main.swift`, run the helper between the main instance's startup tests and `fuzzer.start()` only if `--parallelImport` is enabled and a corpus import is scheduled, and start the regular workers without delay afterwards. Otherwise, the startup sequence is exactly as before.
+  - **Statistics Output:** Suspend the periodic statistics output of `TerminalUI` while the parallel import runs, and resume it afterwards (see [Statistics](#statistics), item 1).
   - **Side-by-Side Testing:** Unit tests in `ParallelCorpusImporterTests.swift` with mock fuzzers verify that N import workers import from a shared queue and that the idle parent adopts their merged state (transitioning to `.fuzzing` and dispatching `InterestingProgramFound` for all programs), that import workers that can't join the import anymore are shut down, that crashes found during the import reach the parent, and that merging deduplicates programs. The synchronization of the regular workers with the main instance is covered by `ThreadSyncTests.swift`.
   - **Not yet verified:** an end-to-end run with a real target engine (part of the comparison with CL 2A, and of CL 6).
+
+#### Follow-up CLs 2B.1–2B.3
+Small, independent improvements on top of CL 2B, each on its own branch:
+- **2B.1: Forward differentials.** 🔍 The import workers forward `DifferentialFound` to the main instance (see [Event forwarding](#5-design-b-short-lived-import-workers)), so that differentials found during the import are stored like in a sequential import. Tested in `ParallelCorpusImporterTests.swift`.
+- **2B.2: Adopt the execution statistics of the import workers.** 🔍 The import workers get a `Statistics` module (`Statistics(printsPeriodicStatistics: false)`), and the main instance adopts their final statistics as those of transient child nodes (see [Statistics](#statistics), item 3), so that `Total Execs` matches a sequential import. A test compares the total number of executions with a sequential import of the same programs.
+- **2B.3: Live statistics during the import.** 📝 Connect the import workers as child nodes of the main instance's `Statistics` module for the duration of the import and hand their statistics over periodically, so that the periodic statistics output can show the executions per second, the average execution time and the overheads of the import instead of being suspended.
 
 ### Decision Point
 Compare CL 2A and CL 2B by code complexity and footprint in core files, robustness, import throughput, startup latency and memory usage. Only one of them lands. The follow-up CLs below apply to both designs; their design-specific parts are noted.

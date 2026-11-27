@@ -76,7 +76,14 @@ public class Statistics: Module {
     /// Timestamp when the last interesting program was found.
     private var lastInterestingProgramFound = Date()
 
-    public init() {}
+    /// Whether the mutator and code generator statistics are logged in regular intervals.
+    private let printsPeriodicStatistics: Bool
+
+    /// Creates the module. If `printsPeriodicStatistics` is false, the mutator and code generator
+    /// statistics aren't logged in regular intervals, e.g. for short-lived instances that don't fuzz.
+    public init(printsPeriodicStatistics: Bool = true) {
+        self.printsPeriodicStatistics = printsPeriodicStatistics
+    }
 
     public static func percentageOrNa(_ percentage: Double?, _ padding: Int) -> String {
         return if let percentage = percentage {
@@ -341,6 +348,7 @@ public class Statistics: Module {
         }
 
         // Also schedule timers to print internal statistics in regular intervals.
+        guard printsPeriodicStatistics else { return }
         if fuzzer.config.logLevel.isAtLeast(.info) {
             fuzzer.timers.scheduleTask(every: 15 * Minutes) {
                 let globalStats = self.compute()
