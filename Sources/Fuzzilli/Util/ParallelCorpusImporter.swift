@@ -126,11 +126,17 @@ public class ParallelCorpusImporter {
     /// other import workers. In that case, the worker is shut down right away.
     private func setUp(_ worker: Fuzzer, onCompletion: @escaping () -> Void) -> Bool {
         // The import workers have neither a Storage nor a ThreadChild module, so forward crashes and log
-        // messages to the parent, like regular workers do.
+        // messages to the parent, like regular workers do. Unlike regular workers, they also forward
+        // differentials: in a sequential import, the main instance would find them itself, so they
+        // shouldn't get lost in a parallel one. The worker has already determined their behaviour, so
+        // the event is dispatched on the parent as is.
         let parent = self.parent
         let workerId = worker.id
         worker.registerEventListener(for: worker.events.CrashFound) { ev in
             parent.async { parent.importCrash(ev.program, origin: .child(id: workerId)) }
+        }
+        worker.registerEventListener(for: worker.events.DifferentialFound) { ev in
+            parent.async { parent.dispatchEvent(parent.events.DifferentialFound, data: ev) }
         }
         worker.registerEventListener(for: worker.events.Log) { ev in
             parent.async { parent.dispatchEvent(parent.events.Log, data: ev) }

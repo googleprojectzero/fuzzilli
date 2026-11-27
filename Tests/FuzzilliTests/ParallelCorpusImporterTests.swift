@@ -17,19 +17,22 @@ import Testing
 
 @testable import Fuzzilli
 
-/// A script runner that crashes for all scripts containing the given marker and succeeds otherwise.
-private class CrashingScriptRunner: ScriptRunner {
+/// A script runner that produces the given outcome for all scripts containing the given marker and
+/// succeeds otherwise.
+private class MarkerScriptRunner: ScriptRunner {
     var processArguments: [String] = []
     var env: [(String, String)] = []
     let marker: String
+    let outcome: ExecutionOutcome
 
-    init(crashingOn marker: String) {
+    init(marker: String, outcome: ExecutionOutcome) {
         self.marker = marker
+        self.outcome = outcome
     }
 
     func run(_ script: String, withTimeout timeout: UInt32) -> Execution {
         return MockExecution(
-            outcome: script.contains(marker) ? .crashed(9) : .succeeded,
+            outcome: script.contains(marker) ? outcome : .succeeded,
             stdout: "", stderr: "", fuzzout: "", execTime: TimeInterval(0.1))
     }
 
@@ -66,6 +69,7 @@ private class CrashingScriptRunner: ScriptRunner {
         var interestingPrograms = 0
         var completedImports = 0
         var crashes = 0
+        var differentials = 0
     }
 
     /// Creates an initialized parent with a corpus import of the given programs scheduled on it.
@@ -85,6 +89,9 @@ private class CrashingScriptRunner: ScriptRunner {
             parent.registerEventListener(for: parent.events.CrashFound) { _ in
                 counts.crashes += 1
             }
+            parent.registerEventListener(for: parent.events.DifferentialFound) { _ in
+                counts.differentials += 1
+            }
             parent.scheduleCorpusImport(queue, importMode: .full)
             parent.initialize()
         }
@@ -94,7 +101,7 @@ private class CrashingScriptRunner: ScriptRunner {
     /// Runs a parallel import of the given queue on the given parent and returns the import workers.
     private func runParallelImport(
         on parent: Fuzzer, importing queue: ThreadSafeImportQueue, numWorkers: Int,
-        runner: ScriptRunner? = nil
+        runner: ScriptRunner? = nil, referenceRunner: ScriptRunner? = nil
     ) -> [Fuzzer] {
         var workers = [Fuzzer]()
         let importer = ParallelCorpusImporter(
@@ -102,7 +109,7 @@ private class CrashingScriptRunner: ScriptRunner {
         ) { instanceId in
             let worker = makeMockFuzzer(
                 config: Configuration(logLevel: .error, instanceId: instanceId), runner: runner,
-                initialize: false)
+                referenceRunner: referenceRunner, initialize: false)
             workers.append(worker)
             return worker
         }
@@ -154,12 +161,33 @@ private class CrashingScriptRunner: ScriptRunner {
 
         _ = runParallelImport(
             on: parent, importing: queue, numWorkers: 2,
-            runner: CrashingScriptRunner(crashingOn: marker))
+            runner: MarkerScriptRunner(marker: marker, outcome: .crashed(9)))
 
         parent.sync {
             // The crashing program isn't imported, but the crash is forwarded to the parent.
             #expect(parent.corpus.size == 3)
             #expect(counts.crashes == 1)
+        }
+    }
+
+    @Test func testDifferentialsAreForwardedToParent() {
+        // Differentials are only processed by instances that perform differential fuzzing, i.e. that
+        // have a reference runner. On those, every successful execution is followed by a reference run
+        // that requires the dump files of the engine, which can't be mocked here. So all programs are
+        // differentials, for which there is no reference run.
+        let marker = "DIFFERENTIAL_MARKER"
+        let programs = makePrograms(2, marker: marker)
+        let (parent, queue, counts) = makeParent(importing: programs)
+
+        _ = runParallelImport(
+            on: parent, importing: queue, numWorkers: 2,
+            runner: MarkerScriptRunner(marker: marker, outcome: .differential),
+            referenceRunner: MockScriptRunner())
+
+        parent.sync {
+            // The differential programs aren't imported, but the differentials are forwarded.
+            #expect(parent.corpus.size == 0)
+            #expect(counts.differentials == programs.count)
         }
     }
 
