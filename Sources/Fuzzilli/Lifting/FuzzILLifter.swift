@@ -337,6 +337,16 @@ public class FuzzILLifter: Lifter {
             w.decreaseIndentionLevel()
             w.emit("EndClassStaticInitializer")
 
+        case .beginClassComputedPropertyKey(let op):
+            let maybeStatic = op.isStatic ? " static" : ""
+            let maybeValue = op.hasValue ? " \(input(0))" : ""
+            w.emit("BeginClassComputedPropertyKey\(maybeStatic)\(maybeValue)")
+            w.increaseIndentionLevel()
+
+        case .endClassComputedPropertyKey:
+            w.decreaseIndentionLevel()
+            w.emit("EndClassComputedPropertyKey \(input(0))")
+
         case .beginClassComputedGetter(let op):
             let maybeStatic = op.isStatic ? "static " : ""
             let params = instr.innerOutputs.map(lift).joined(separator: ", ")

@@ -202,6 +202,19 @@ struct ContextAnalyzer: Analyzer {
                 newContext.formUnion(contextStack.secondToTop)
             }
 
+            if instr.op is BeginClassComputedPropertyKey {
+                assert(context.contains(.classDefinition))
+                newContext.formUnion(
+                    contextStack.secondToTop.intersection([.generatorFunction, .async]))
+            }
+
+            // Private names are lexically scoped (but worker functions are executed elsewhere).
+            if context.contains(.classMethod) && instr.op.contextOpened.contains(.subroutine)
+                && !instr.op.contextOpened.contains(.workerFunction)
+            {
+                newContext.insert(.classMethod)
+            }
+
             // If we are in a loop, we don't want to propagate the switch context and vice versa. Otherwise we couldn't determine which break operation to emit.
             // TODO Make this generic for similar logic cases as well. E.g. by using a instr.op.contextClosed list.
             if instr.op.contextOpened.contains(.switchBlock)

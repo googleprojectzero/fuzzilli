@@ -224,6 +224,14 @@ message BeginClassStaticInitializer {
 message EndClassStaticInitializer {
 }
 
+message BeginClassComputedPropertyKey {
+    bool hasValue = 1;
+    bool is_static = 2;
+}
+
+message EndClassComputedPropertyKey {
+}
+
 message ClassAddPrivateProperty {
     string propertyName = 1;
     bool hasValue = 2;

@@ -49,7 +49,8 @@ struct BlockReducer: Reducer {
                 .beginClassComputedSetter,
                 .beginClassPrivateGetter,
                 .beginClassPrivateSetter,
-                .beginClassStaticInitializer, .beginClassPrivateMethod:
+                .beginClassStaticInitializer, .beginClassPrivateMethod,
+                .beginClassComputedPropertyKey:
                 reduceFunctionInClassDefinition(group.block(0), with: helper)
 
             case .beginWhileLoopHeader,

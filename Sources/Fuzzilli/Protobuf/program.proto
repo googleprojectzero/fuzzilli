@@ -416,6 +416,8 @@ message Instruction {
         BeginRealmCodeString beginRealmCodeString = 390;
         EndRealmCodeString endRealmCodeString = 391;
         WasmJSPrototypesConfigureAll wasmJSPrototypesConfigureAll = 392;
+        BeginClassComputedPropertyKey beginClassComputedPropertyKey = 393;
+        EndClassComputedPropertyKey endClassComputedPropertyKey = 394;
     }
 }
 

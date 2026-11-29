@@ -421,4 +421,6 @@ enum Opcode {
     case beginRealmCodeString(BeginRealmCodeString)
     case endRealmCodeString(EndRealmCodeString)
     case wasmJSPrototypesConfigureAll(WasmJSPrototypesConfigureAll)
+    case beginClassComputedPropertyKey(BeginClassComputedPropertyKey)
+    case endClassComputedPropertyKey(EndClassComputedPropertyKey)
 }
