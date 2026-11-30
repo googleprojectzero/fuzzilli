@@ -2240,6 +2240,15 @@ public let CodeGenerators: [CodeGenerator] = [
     makeIteratorGenerator("MapIteratorGenerator", .jsMap),
     makeIteratorGenerator("SetIteratorGenerator", .jsSet),
 
+    CodeGenerator(
+        "StringIteratorGenerator", inputs: .preferred(.jsString), produces: [.jsIterator]
+    ) {
+        b, str in
+        let iteratorConstructor = b.createNamedVariable(forBuiltin: "Iterator")
+        b.hide(iteratorConstructor)
+        b.callMethod("from", on: iteratorConstructor, withArgs: [str])
+    },
+
     CodeGenerator("IteratorZipGenerator", inputs: .one) { b, val in
         // Create an iterable of iterables
         let iterable: Variable

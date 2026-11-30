@@ -245,6 +245,7 @@ public let codeGeneratorWeights = [
     "ArrayIteratorGenerator":                   5,
     "MapIteratorGenerator":                     5,
     "SetIteratorGenerator":                     5,
+    "StringIteratorGenerator":                  5,
     "IteratorZipGenerator":                     1,
     "IteratorZipKeyedGenerator":                1,
     "IteratorChunkingGenerator":                1,
