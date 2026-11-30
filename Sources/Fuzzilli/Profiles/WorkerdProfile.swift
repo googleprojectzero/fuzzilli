@@ -13,13 +13,20 @@
 // limitations under the License.
 
 let workerdProfile = Profile(
-    processArgs: { randomize, isWasmEnabled in
+    processArgs: { _ in
         ["fuzzilli"]
     },
 
     processArgsReference: nil,
 
-    processEnv: ["ASAN_OPTIONS": "abort_on_error=1:symbolize=false", "UBSAN_OPTIONS": "abort_on_error=1:symbolize=false"],
+    // Fuzzilli starts the target with only these variables (the caller's environment
+    // is not inherited), and workerd doesn't set sanitizer defaults itself. Without
+    // abort_on_error, ASan/UBSan exit with status 1 instead of raising a signal, so
+    // Fuzzilli would not detect sanitizer findings as crashes.
+    processEnv: [
+        "ASAN_OPTIONS": "abort_on_error=1:symbolize=false",
+        "UBSAN_OPTIONS": "abort_on_error=1:symbolize=false",
+    ],
 
     maxExecsBeforeRespawn: 1000,
 
