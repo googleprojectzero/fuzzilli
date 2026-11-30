@@ -4047,6 +4047,55 @@ struct ProgramBuilderTests {
         }
     }
 
+    @Test func testMapAndSetGenerators() {
+        let fuzzer = makeMockFuzzer()
+        let numPrograms = 30
+
+        for (generatorName, expectedType) in [
+            ("MapGenerator", ILType.jsMap), ("SetGenerator", ILType.jsSet),
+        ] {
+            let generator = fuzzer.codeGenerators.filter { $0.name == generatorName }[0]
+            for _ in 0..<numPrograms {
+                fuzzer.sync {
+                    let b = fuzzer.makeBuilder()
+                    b.loadInt(123)
+
+                    let numGeneratedInstructions = b.complete(generator: generator, withBudget: 10)
+                    #expect(numGeneratedInstructions > 0)
+                    // The return values of set() / add() alias the collection and are hidden.
+                    #expect(
+                        b.visibleVariables.filter { b.type(of: $0).Is(expectedType) }.count == 1)
+                    let _ = b.finalize()
+                }
+            }
+        }
+    }
+
+    @Test func testIteratorGenerators() {
+        let fuzzer = makeMockFuzzer()
+        let numPrograms = 30
+
+        for (generatorName, receiverType) in [
+            ("ArrayIteratorGenerator", ILType.jsArray),
+            ("MapIteratorGenerator", ILType.jsMap),
+            ("SetIteratorGenerator", ILType.jsSet),
+        ] {
+            let generator = fuzzer.codeGenerators.filter { $0.name == generatorName }[0]
+            for _ in 0..<numPrograms {
+                fuzzer.sync {
+                    let b = fuzzer.makeBuilder()
+                    b.loadInt(123)
+
+                    let numGeneratedInstructions = b.complete(generator: generator, withBudget: 10)
+                    #expect(numGeneratedInstructions > 0)
+                    #expect(b.randomVariable(ofType: receiverType) != nil)
+                    #expect(b.randomVariable(ofType: .jsIterator) != nil)
+                    let _ = b.finalize()
+                }
+            }
+        }
+    }
+
     /// Test that scheduling a dynamic import while in the .bundle context succeeds.
     @Test func testBundleDynamicImportScheduling() {
         let config = Configuration(logLevel: .error, generateBundle: true)
