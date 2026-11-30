@@ -1459,7 +1459,7 @@ extension ILType {
         + ILType.object(
             ofGroup: "Iterator",
             withMethods: [
-                "next", "return", "throw", "map", "filter", "take", "drop", "flatMap", "reduce",
+                "next", "return", "map", "filter", "take", "drop", "flatMap", "reduce",
                 "toArray", "forEach", "some", "every", "find", "join", "includes", "chunks",
                 "windows",
             ])
@@ -2399,7 +2399,6 @@ extension ObjectGroup {
         methods: [
             "next": [.opt(.jsAnything)] => .jsIteratorResult,
             "return": [.opt(.jsAnything)] => .jsIteratorResult,
-            "throw": [.opt(.jsAnything)] => .jsIteratorResult,
             "map": [.function()] => .jsIterator,
             "filter": [.function()] => .jsIterator,
             "take": [.integer] => .jsIterator,
@@ -2418,11 +2417,11 @@ extension ObjectGroup {
         ]
     )
 
-    // next, return and throw are part of the Iterator protocol, not Iterator.prototype.
+    // next and return are part of the Iterator protocol, not Iterator.prototype.
     public static let jsIteratorPrototype = createPrototypeObjectGroup(
         jsIterator,
         constructor: .jsIteratorConstructor,
-        excludeProperties: ["next", "return", "throw"])
+        excludeProperties: ["next", "return"])
 
     public static let jsIteratorConstructor = ObjectGroup(
         name: "IteratorConstructor",
