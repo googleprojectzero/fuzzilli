@@ -2661,7 +2661,15 @@ public let WasmCodeGenerators: [CodeGenerator] = [
     ) { b, value in
         let function = b.currentWasmModule.currentWasmFunction
         let parameterTypes: [ILType]
-        if let label = b.randomVariable(ofType: .anyWasmLabel) {
+        // Only reuse labels without non-nullable reference parameters, so branch instructions can
+        // always be constructed even after splicing.
+        // TODO(mliedtke): We should allow non-nullable labels as targets, however, this
+        // requires being able to emit branches to them.
+        if let label = b.findVariable(satisfying: { v in
+            b.type(of: v).wasmLabelType?.parameters.allSatisfy {
+                $0.wasmReferenceType?.nullability ?? true
+            } == true
+        }) {
             parameterTypes = b.type(of: label).wasmLabelType!.parameters
         } else {
             parameterTypes = b.randomWasmBlockOutputTypes(upTo: 3)
