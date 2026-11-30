@@ -266,6 +266,17 @@ private func makeIteratorGenerator(_ name: String, _ type: ILType) -> CodeGenera
     }
 }
 
+private func makeIteratorFromIterableGenerator(_ name: String, _ type: ILType) -> CodeGenerator {
+    return CodeGenerator(
+        name, inputs: .preferred(type), produces: [.jsIterator]
+    ) {
+        b, obj in
+        let iteratorConstructor = b.createNamedVariable(forBuiltin: "Iterator")
+        b.hide(iteratorConstructor)
+        b.callMethod("from", on: iteratorConstructor, withArgs: [obj])
+    }
+}
+
 private func randomAsyncAndGeneratorFlags() -> (isAsync: Bool, isGenerator: Bool) {
     switch Int.random(in: 0..<20) {
     case 0: return (true, false)  // 5% async
@@ -2240,13 +2251,23 @@ public let CodeGenerators: [CodeGenerator] = [
     makeIteratorGenerator("MapIteratorGenerator", .jsMap),
     makeIteratorGenerator("SetIteratorGenerator", .jsSet),
 
-    CodeGenerator(
-        "StringIteratorGenerator", inputs: .preferred(.jsString), produces: [.jsIterator]
-    ) {
-        b, str in
-        let iteratorConstructor = b.createNamedVariable(forBuiltin: "Iterator")
-        b.hide(iteratorConstructor)
-        b.callMethod("from", on: iteratorConstructor, withArgs: [str])
+    makeIteratorFromIterableGenerator("StringIteratorGenerator", .jsString),
+    makeIteratorFromIterableGenerator("IteratorFromIterableGenerator", .iterable()),
+
+    CodeGenerator("ManualIterationGenerator", inputs: .preferred(.jsIterator)) {
+        b, it in
+        let steps = Int.random(in: 1...5)
+        for _ in 0..<steps {
+            // Call either "next" or "return". Always guard the "return" calls, since not all
+            // iterators have "return".
+            withEqualProbability(
+                {
+                    b.callMethod("next", on: it, guard: probability(0.5))
+                },
+                {
+                    b.callMethod("return", on: it, guard: true)
+                })
+        }
     },
 
     CodeGenerator("IteratorZipGenerator", inputs: .one) { b, val in

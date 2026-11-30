@@ -4080,6 +4080,7 @@ struct ProgramBuilderTests {
             ("MapIteratorGenerator", ILType.jsMap),
             ("SetIteratorGenerator", ILType.jsSet),
             ("StringIteratorGenerator", ILType.jsString),
+            ("IteratorFromIterableGenerator", ILType.iterable()),
         ] {
             let generator = fuzzer.codeGenerators.filter { $0.name == generatorName }[0]
             for _ in 0..<numPrograms {
