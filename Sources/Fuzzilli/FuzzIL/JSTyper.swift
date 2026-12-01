@@ -852,8 +852,25 @@ public struct JSTyper: Analyzer {
         case .wasmi32EqualZero(_),
             .wasmi64EqualZero(_):
             setType(of: instr.output, to: .wasmi32)
-        case .wasmJSStringFromCharCodeArray(_),
-            .wasmJSStringFromCharCode(_),
+        case .wasmJSStringFromCharCodeArray(_):
+            if let arrayDesc = tryGetTypeDescription(of: instr.input(0))
+                as? WasmArrayTypeDescription,
+                arrayDesc.isCanonicalMutableArray(of: .wasmPackedI16)
+            {
+                setType(of: instr.output, to: .wasmRefJSString())
+            } else {
+                setType(of: instr.output, to: .error)
+            }
+        case .wasmJSStringIntoCharCodeArray(_):
+            if let arrayDesc = tryGetTypeDescription(of: instr.input(1))
+                as? WasmArrayTypeDescription,
+                arrayDesc.isCanonicalMutableArray(of: .wasmPackedI16)
+            {
+                setType(of: instr.output, to: .wasmi32)
+            } else {
+                setType(of: instr.output, to: .error)
+            }
+        case .wasmJSStringFromCharCode(_),
             .wasmJSStringFromCodePoint(_),
             .wasmJSStringCast(_),
             .wasmJSStringConcat(_),
@@ -866,7 +883,6 @@ public struct JSTyper: Analyzer {
             .wasmJSStringLength(_),
             .wasmJSStringCharCodeAt(_),
             .wasmJSStringCodePointAt(_),
-            .wasmJSStringIntoCharCodeArray(_),
             .wasmJSStringTest(_),
             .wasmJSStringEquals(_),
             .wasmJSStringCompare(_),

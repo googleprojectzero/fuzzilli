@@ -4250,6 +4250,68 @@ struct MinimizerTests {
                 }
             }
         ),
+        WasmCrossModuleGlobalMinimizationTestCase(
+            name: "wasmJSStringFromCharCodeArray",
+            build: { b in
+                let arrayType = b.wasmDefineTypeGroup {
+                    [
+                        b.wasmDefineArrayType(
+                            elementType: .wasmPackedI16,
+                            mutability: true,
+                            isFinal: true
+                        )
+                    ]
+                }[0]
+
+                let wg0 = buildExportingModule(
+                    with: b,
+                    unusedGlobal: .indexRef,
+                    unusedGlobalTypeDef: arrayType,
+                    usedGlobal: .wasmi32(0)
+                )
+
+                b.buildWasmModule { wasmModule in
+                    wasmModule.addWasmFunction(with: [] => [.wasmRefJSString()]) {
+                        function, _, _ in
+                        let loadedArray = function.wasmLoadGlobal(globalVariable: wg0)
+                        let str = function.wasmJSStringFromCharCodeArray(
+                            loadedArray, function.consti32(0), function.consti32(0))
+                        return [str]
+                    }
+                }
+            }
+        ),
+        WasmCrossModuleGlobalMinimizationTestCase(
+            name: "wasmJSStringIntoCharCodeArray",
+            build: { b in
+                let arrayType = b.wasmDefineTypeGroup {
+                    [
+                        b.wasmDefineArrayType(
+                            elementType: .wasmPackedI16,
+                            mutability: true,
+                            isFinal: true
+                        )
+                    ]
+                }[0]
+
+                let wg0 = buildExportingModule(
+                    with: b,
+                    unusedGlobal: .indexRef,
+                    unusedGlobalTypeDef: arrayType,
+                    usedGlobal: .wasmi32(0)
+                )
+
+                b.buildWasmModule { wasmModule in
+                    wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                        let loadedArray = function.wasmLoadGlobal(globalVariable: wg0)
+                        let str = function.wasmStringConstant("a")
+                        let written = function.wasmJSStringIntoCharCodeArray(
+                            str, loadedArray, function.consti32(0))
+                        return [written]
+                    }
+                }
+            }
+        ),
     ]
 
     @Test(arguments: wasmCrossModuleGlobalMinimizationTestCases)
