@@ -453,6 +453,7 @@ public let codeGeneratorWeights = [
     // These are only registered if the custom descriptors feature is enabled.
     "WasmCustomDescriptorsStructTypesGenerator":5,
     "WasmJSInteropConfigureAllArrayTypesGenerator": 5,
+    "WasmJSPrototypesConfigureAllGenerator":    5,
     "WasmRefGetDescGenerator":                  5,
     "WasmRefCastDescEqGenerator":               5,
     "WasmBranchOnCastDescEqGenerator":          5,

@@ -978,4 +978,124 @@ struct WasmCustomDescriptorsTests {
         }
         testForOutput(program: jsProg, runner: runner, outputString: "5\n")
     }
+
+    @Test func testPrototypeConfigurationEncoding() {
+        let counterConfig = WasmPrototypeConfiguration(prototypes: [
+            .init(
+                constructor: .init(name: "Counter"),
+                methods: [
+                    .init(kind: .method, name: "get"),
+                    .init(kind: .method, name: "inc"),
+                ],
+                parentIndex: -1)
+        ])
+        let expected: [UInt8] =
+            [0x01, 0x7F, 0x01, 0x07] + Array("Counter".utf8) + [0x00, 0x02, 0x00, 0x03]
+            + Array("get".utf8) + [0x00, 0x03] + Array("inc".utf8)
+        #expect(counterConfig.encode() == expected)
+        #expect(counterConfig.totalFunctionCount == 3)
+
+        // Multi-prototype chain with static methods and getter/setter pair.
+        let chainConfig = WasmPrototypeConfiguration(prototypes: [
+            .init(
+                constructor: .init(
+                    name: "Base", staticMethods: [.init(kind: .getter, name: "s")]),
+                methods: [
+                    .init(kind: .getter, name: "x"),
+                    .init(kind: .setter, name: "x"),
+                ],
+                parentIndex: -1),
+            .init(constructor: nil, methods: [], parentIndex: 0),
+        ])
+        #expect(chainConfig.totalFunctionCount == 4)
+        let encoded = chainConfig.encode()
+        #expect(encoded.prefix(2) == [0x02, 0x7F])
+        // Second protoconfig: parentIndex = 0, 0 constructors, 0 methods.
+        #expect(encoded.suffix(3) == [0x00, 0x00, 0x00])
+    }
+
+    private func defineConfigureAllArrayTypes(in b: ProgramBuilder) -> (
+        protos: Variable, funcs: Variable, data: Variable
+    ) {
+        let protos = b.wasmDefineTypeGroup {
+            [b.wasmDefineArrayType(elementType: .wasmExternRef(), mutability: true, isFinal: true)]
+        }[0]
+        let funcs = b.wasmDefineTypeGroup {
+            [b.wasmDefineArrayType(elementType: .wasmFuncRef(), mutability: true, isFinal: true)]
+        }[0]
+        let data = b.wasmDefineTypeGroup {
+            [b.wasmDefineArrayType(elementType: .wasmPackedI8, mutability: true, isFinal: true)]
+        }[0]
+        return (protos, funcs, data)
+    }
+
+    @Test func testConfigureAllInheritanceAndAccessors() throws {
+        let runner = JavaScriptExecutor(withArguments: ["--wasm-js-interop"])!
+        let jsProg = buildAndLiftProgram(config: config) { b in
+            let arrayTypes = defineConfigureAllArrayTypes(in: b)
+            let baseProto = b.createObject(with: [:])
+            let subProto = b.createObject(with: [:])
+            let constructors = b.createObject(with: [:])
+
+            let module = b.buildWasmModule { wasmModule in
+                let valGlobal = wasmModule.addGlobal(wasmGlobal: .wasmi32(7), isMutable: true)
+                let noopCtor = wasmModule.addWasmFunction(with: [] => []) { _, _, _ in [] }
+                let getVal = wasmModule.addWasmFunction(with: [.wasmExternRef()] => [.wasmi32]) {
+                    fn, _, _ in [fn.wasmLoadGlobal(globalVariable: valGlobal)]
+                }
+                let setVal = wasmModule.addWasmFunction(
+                    with: [.wasmExternRef(), .wasmi32] => []
+                ) { fn, _, args in
+                    fn.wasmStoreGlobal(globalVariable: valGlobal, to: args[1])
+                    return []
+                }
+
+                let protoConfig = WasmPrototypeConfiguration(prototypes: [
+                    .init(
+                        constructor: .init(name: "Base"),
+                        methods: [
+                            .init(kind: .getter, name: "v"),
+                            .init(kind: .setter, name: "v"),
+                        ],
+                        parentIndex: -1),
+                    .init(constructor: .init(name: "Sub"), methods: [], parentIndex: 0),
+                ])
+                let configBytes = protoConfig.encode()
+                let dataSeg = wasmModule.addDataSegment(segment: configBytes)
+
+                wasmModule.addWasmFunction(
+                    with: [.wasmExternRef(), .wasmExternRef(), .wasmExternRef()] => []
+                ) { fn, _, args in
+                    let protosArr = fn.wasmArrayNewFixed(
+                        arrayType: arrayTypes.protos, elements: [args[0], args[1]])
+                    let funcsArr = fn.wasmArrayNewFixed(
+                        arrayType: arrayTypes.funcs,
+                        elements: [noopCtor, getVal, setVal, noopCtor].map(fn.wasmRefFunc))
+                    let dataArr = fn.wasmArrayNewData(
+                        arrayType: arrayTypes.data, dataSegment: dataSeg,
+                        offset: fn.consti32(0), size: fn.consti32(Int32(configBytes.count)))
+                    fn.wasmJSPrototypesConfigureAll(
+                        prototypes: protosArr, functions: funcsArr, data: dataArr,
+                        constructors: args[2])
+                    return []
+                }
+            }
+
+            let exports = module.loadExports()
+            b.callMethod(
+                module.getExportedMethod(at: 3), on: exports,
+                withArgs: [baseProto, subProto, constructors])
+
+            let outputFunc = b.createNamedVariable(forBuiltin: "output")
+            let baseCtor = b.getProperty("Base", of: constructors)
+            let subCtor = b.getProperty("Sub", of: constructors)
+            let s = b.construct(subCtor)
+            b.callFunction(outputFunc, withArgs: [b.getProperty("v", of: s)])
+            b.setProperty("v", of: s, to: b.loadInt(99))
+            b.callFunction(outputFunc, withArgs: [b.getProperty("v", of: s)])
+            b.callFunction(outputFunc, withArgs: [b.testInstanceOf(s, baseCtor)])
+            b.callFunction(outputFunc, withArgs: [b.testInstanceOf(s, subCtor)])
+        }
+        testForOutput(program: jsProg, runner: runner, outputString: "7\n99\ntrue\ntrue\n")
+    }
 }

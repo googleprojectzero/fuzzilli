@@ -3359,6 +3359,101 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         }
     },
 
+    // TODO(bettscheider): Move to .wasm, emit a start function, use segments instead of consti32s.
+    CodeGenerator(
+        "WasmJSPrototypesConfigureAllGenerator",
+        inContext: .single(.wasmFunction),
+        inputs: .requiredComplex(
+            .init(.wasmTypeDef(), .IsWasmCanonicalExternRefArray),
+            .init(.wasmTypeDef(), .IsWasmCanonicalFuncRefArray),
+            .init(.wasmTypeDef(), .IsWasmCanonicalPackedI8Array),
+            // Guarantees at least one function to install as a constructor or method.
+            .init(.wasmFunctionDef()))
+    ) { b, prototypesArrayType, functionsArrayType, dataArrayType, _ in
+        let function = b.currentWasmModule.currentWasmFunction
+
+        func randomExternRef() -> Variable {
+            // Only mutable externref globals can hold JS objects (assigned via their `value`).
+            if probability(0.75),
+                let global = b.findVariable(satisfying: {
+                    let t = b.type(of: $0)
+                    return t.Is(.object(ofGroup: "WasmGlobal"))
+                        && t.wasmGlobalType?.valueType == .wasmExternRef()
+                        && t.wasmGlobalType?.isMutable == true
+                })
+            {
+                return function.wasmLoadGlobal(globalVariable: global)
+            }
+            return function.findOrGenerateWasmVar(ofType: .wasmExternRef())
+        }
+
+        func randomConfigName() -> String {
+            return withEqualProbability(
+                { b.randomCustomPropertyName() },
+                { b.randomCustomMethodName() },
+                {
+                    chooseUniform(from: [
+                        "0", "1", "valueOf", "toString", "constructor", "prototype", "",
+                    ])
+                })
+        }
+
+        func randomMethods(maxCount: Int) -> [WasmPrototypeConfiguration.MethodConfig] {
+            var methods: [WasmPrototypeConfiguration.MethodConfig] = []
+            let count = Int.random(in: 0...maxCount)
+            while methods.count < count {
+                // Occasionally pair a getter and setter under the same name to exercise
+                // AccessorPair merging in the engine.
+                if methods.count + 2 <= count && probability(0.3) {
+                    let name = randomConfigName()
+                    methods.append(.init(kind: .getter, name: name))
+                    methods.append(.init(kind: .setter, name: name))
+                } else {
+                    let kind = chooseUniform(from: WasmPrototypeConfiguration.MethodKind.allCases)
+                    methods.append(.init(kind: kind, name: randomConfigName()))
+                }
+            }
+            return methods
+        }
+
+        let numProtos = Int.random(in: 0...3)
+        var protoConfigs: [WasmPrototypeConfiguration.ProtoConfig] = []
+        var protoVars: [Variable] = []
+
+        for protoIdx in 0..<numProtos {
+            protoVars.append(randomExternRef())
+            let ctor: WasmPrototypeConfiguration.ConstructorConfig? =
+                probability(0.5)
+                ? .init(name: randomConfigName(), staticMethods: randomMethods(maxCount: 2))
+                : nil
+            let methods = randomMethods(maxCount: 3)
+            let parentIdx: Int32 =
+                (protoIdx > 0 && probability(0.5)) ? Int32.random(in: 0..<Int32(protoIdx)) : -1
+            protoConfigs.append(
+                .init(constructor: ctor, methods: methods, parentIndex: parentIdx))
+        }
+
+        let config = WasmPrototypeConfiguration(prototypes: protoConfigs)
+        let funcVars: [Variable] = (0..<config.totalFunctionCount).map { _ in
+            let funcDef = b.findVariable { b.type(of: $0).Is(.wasmFunctionDef()) }!
+            return function.wasmRefFunc(funcDef)
+        }
+
+        let prototypesArray = function.wasmArrayNewFixed(
+            arrayType: prototypesArrayType, elements: protoVars)
+        let functionsArray = function.wasmArrayNewFixed(
+            arrayType: functionsArrayType, elements: funcVars)
+
+        let configBytes = config.encode()
+        let byteVars = configBytes.map { function.consti32(Int32(Int8(bitPattern: $0))) }
+        let dataArray = function.wasmArrayNewFixed(arrayType: dataArrayType, elements: byteVars)
+
+        let constructors = randomExternRef()
+        function.wasmJSPrototypesConfigureAll(
+            prototypes: prototypesArray, functions: functionsArray,
+            data: dataArray, constructors: constructors)
+    },
+
     CodeGenerator(
         "WasmRefGetDescGenerator", inContext: .single(.wasmFunction),
         inputs: .requiredComplex(.init(.wasmTypeDef(), .IsWasmStructWithDescriptor)),
