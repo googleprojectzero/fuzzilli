@@ -3669,7 +3669,7 @@ public let CodeGenerators: [CodeGenerator] = [
                     obj.addMethod("next", with: .parameters(n: 0)) { _ in
                         b.unary(.PostDec, counter)
                         let done = b.compare(
-                            counter, with: b.loadInt(0), using: .equal)
+                            counter, with: b.loadInt(0), using: .lessThanOrEqual)
                         let result = b.buildObjectLiteral { obj in
                             obj.addProperty("done", as: done)
                             obj.addProperty("value", as: counter)

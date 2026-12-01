@@ -4098,6 +4098,25 @@ struct ProgramBuilderTests {
         }
     }
 
+    @Test func testIteratorGeneratorTermination() {
+        let fuzzer = makeMockFuzzer()
+        let generator = fuzzer.codeGenerators.filter { $0.name == "IteratorGenerator" }[0]
+
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let numGeneratedInstructions = b.complete(generator: generator, withBudget: 10)
+            #expect(numGeneratedInstructions > 0)
+            #expect(b.randomVariable(ofType: .iterable()) != nil)
+            let program = b.finalize()
+
+            // The generated iterator's next() method must stay done once its counter reaches 0
+            // (using `<=` rather than `==`) so repeated iteration does not loop indefinitely.
+            let comparisons = program.code.compactMap { $0.op as? Compare }
+            #expect(comparisons.count == 1)
+            #expect(comparisons[0].op == .lessThanOrEqual)
+        }
+    }
+
     /// Test that scheduling a dynamic import while in the .bundle context succeeds.
     @Test func testBundleDynamicImportScheduling() {
         let config = Configuration(logLevel: .error, generateBundle: true)
