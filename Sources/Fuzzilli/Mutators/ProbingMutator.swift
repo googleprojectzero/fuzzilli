@@ -142,13 +142,14 @@ public class ProbingMutator: RuntimeAssistedMutator {
             if line.hasPrefix(errorMarker) {
                 if isKnownRuntimeError(line) { return (nil, .instrumentedProgramFailed) }
                 // Everything else is unexpected and probably means that there's a bug in the JavaScript implementation, so treat that as an error.
-                logger.error("\nProbing failed: \(line.dropFirst(errorMarker.count))\n")
+                logger.error(
+                    "\nProbing failed: \(truncateForLogging(line.dropFirst(errorMarker.count)))\n")
                 // We could probably still continue in these cases, but since this is unexpected, it's probably better to stop here and treat this as an unexpected failure.
                 return (nil, .unexpectedError)
             }
 
             guard line.hasPrefix(resultsMarker) else {
-                logger.error("Invalid probing result: \(line)")
+                logger.error("Invalid probing result: \(truncateForLogging(line))")
                 return (nil, .unexpectedError)
             }
 
@@ -156,7 +157,7 @@ public class ProbingMutator: RuntimeAssistedMutator {
             let payload = Data(line.dropFirst(resultsMarker.count).utf8)
             guard let decodedResults = try? decoder.decode([String: Result].self, from: payload)
             else {
-                logger.error("Failed to decode JSON payload in \"\(line)\"")
+                logger.error("Failed to decode JSON payload in \"\(truncateForLogging(line))\"")
                 return (nil, .unexpectedError)
             }
             results = decodedResults

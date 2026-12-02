@@ -80,6 +80,15 @@ public class RuntimeAssistedMutator: Mutator {
         return false
     }
 
+    // Truncate potentially huge runtime output strings before logging them to avoid flooding logs.
+    func truncateForLogging(_ text: Substring, maxLength: Int = 1000) -> String {
+        let prefix = text.prefix(maxLength)
+        if prefix.endIndex < text.endIndex {
+            return "\(prefix)... (truncated, \(text.utf8.count) bytes)"
+        }
+        return String(text)
+    }
+
     // Log any additional statistics about the performance of this mutator. Only used in verbose mode.
     func logAdditionalStatistics() {
         // May be overwritten by child classes

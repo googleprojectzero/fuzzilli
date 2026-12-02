@@ -193,7 +193,8 @@ public class ExplorationMutator: RuntimeAssistedMutator {
             if line.hasPrefix(errorMarker) {
                 if isKnownRuntimeError(line) { return (nil, .instrumentedProgramFailed) }
                 // Everything else is unexpected and probably means that there's a bug in the JavaScript implementation, so treat that as an error.
-                logger.error("Exploration failed: \(line.dropFirst(errorMarker.count))")
+                logger.error(
+                    "Exploration failed: \(truncateForLogging(line.dropFirst(errorMarker.count)))")
                 // We could still continue here, but since this case is unexpected, it may be better to log this as a failure in our statistics.
                 return (nil, .unexpectedError)
             } else if line.hasPrefix(failureMarker) {
@@ -207,7 +208,7 @@ public class ExplorationMutator: RuntimeAssistedMutator {
                 let decoder = JSONDecoder()
                 let payload = Data(line.dropFirst(actionMarker.count).utf8)
                 guard let action = try? decoder.decode(Action.self, from: payload) else {
-                    logger.error("Failed to decode JSON payload in \"\(line)\"")
+                    logger.error("Failed to decode JSON payload in \"\(truncateForLogging(line))\"")
                     return (nil, .unexpectedError)
                 }
                 guard actions.keys.contains(action.id) && actions[action.id]! == nil else {
@@ -216,7 +217,7 @@ public class ExplorationMutator: RuntimeAssistedMutator {
                 }
                 actions[action.id] = action
             } else {
-                logger.error("Invalid exploration result: \(line)")
+                logger.error("Invalid exploration result: \(truncateForLogging(line))")
                 return (nil, .unexpectedError)
             }
         }

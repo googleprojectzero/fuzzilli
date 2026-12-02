@@ -32,10 +32,17 @@ struct JavaScriptProbeLifting {
             const PROPERTY_NOT_FOUND = 0;
             const PROPERTY_FOUND = 1;
 
+            // Limit the number of recorded properties to prevent the serialized results from growing
+            // unboundedly (e.g., when iterating over a large sparse array) and overflowing FUZZOUT.
+            const MAX_PROPERTIES_PER_PROBE_ACTION = 100;
+            const MAX_TOTAL_PROPERTIES = 5000;
+
             //
             // Result recording and reporting.
             //
             let results = { __proto__: null };
+            let propertyCounts = { __proto__: null };
+            let totalProperties = 0;
 
             function reportError(msg) {
                 fuzzilli('FUZZILLI_PRINT', 'PROBING_ERROR: ' + msg);
@@ -48,6 +55,13 @@ struct JavaScriptProbeLifting {
             // Record a property action performed on a probe.
             // |target| is expected to be the original prototype of the probe object. It is used to determine whether the accessed property exists anywhere in the prototype chain of the probe.
             function recordAction(action, id, target, key) {
+                if (totalProperties >= MAX_TOTAL_PROPERTIES) {
+                    return;
+                }
+                if (hasOwnProperty(propertyCounts, id) && propertyCounts[id][action] >= MAX_PROPERTIES_PER_PROBE_ACTION) {
+                    return;
+                }
+
                 let outcome = PROPERTY_NOT_FOUND;
                 if (ReflectHas(target, key)) {
                     outcome = PROPERTY_FOUND;
@@ -75,11 +89,18 @@ struct JavaScriptProbeLifting {
                 }
 
                 if (!hasOwnProperty(results, id)) {
-                    results[id] = { [PROPERTY_LOAD]: { __proto__: null }, [PROPERTY_STORE]: { __proto__: null } };
+                    results[id] = { __proto__: null, [PROPERTY_LOAD]: { __proto__: null }, [PROPERTY_STORE]: { __proto__: null } };
+                    propertyCounts[id] = { __proto__: null, [PROPERTY_LOAD]: 0, [PROPERTY_STORE]: 0 };
+                }
+
+                let actionResults = results[id][action];
+                if (!hasOwnProperty(actionResults, keyString)) {
+                    propertyCounts[id][action] += 1;
+                    totalProperties += 1;
                 }
 
                 // If the same action is performed on the same probe multiple times, we keep the last result.
-                results[id][action][keyString] = outcome;
+                actionResults[keyString] = outcome;
             }
 
             function recordActionWithErrorHandling(action, id, target, key) {

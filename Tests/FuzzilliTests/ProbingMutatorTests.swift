@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import Foundation
 import Testing
 
 @testable import Fuzzilli
@@ -132,5 +133,73 @@ import Testing
             // Mutation failed since the program doesn't contain any JavaScript variables.
             #expect(mutator.mutate(program, using: b, for: fuzzer) == nil)
         }
+    }
+
+    @Test func testTruncateForLogging() {
+        let mutator = ProbingMutator()
+        let short = Substring("short error")
+        #expect(mutator.truncateForLogging(short, maxLength: 50) == "short error")
+
+        let long = Substring(String(repeating: "a", count: 200))
+        let truncated = mutator.truncateForLogging(long, maxLength: 20)
+        #expect(truncated.hasPrefix(String(repeating: "a", count: 20)))
+        #expect(truncated.contains("truncated, 200 bytes"))
+    }
+
+    @Test(.enabled(if: JavaScriptExecutor() != nil))
+    func testJavaScriptProbeLiftingCapsRecordedProperties() throws {
+        let runner = try #require(JavaScriptExecutor())
+        let script = """
+            function fuzzilli(cmd, msg) {
+                if (cmd === 'FUZZILLI_PRINT') console.log(msg);
+            }
+            \(JavaScriptProbeLifting.prefixCode)
+            const obj0 = {};
+            const obj1 = {};
+            Probe.probe("v0", obj0);
+            Probe.probe("v1", obj1);
+            // Access 500 distinct missing indices on obj0 (exceeds per-probe cap of 100).
+            for (let i = 0; i < 500; i++) {
+                obj0[i];
+            }
+            // Repeatedly accessing the same key should only count once.
+            for (let i = 0; i < 200; i++) {
+                obj1.repeated;
+            }
+            obj1.other;
+
+            // Exercise the global cap across many probes (60 probes * 100 keys = 6000 > 5000).
+            for (let p = 0; p < 60; p++) {
+                const o = {};
+                Probe.probe("bulk" + p, o);
+                for (let k = 0; k < 100; k++) {
+                    o[k];
+                }
+            }
+            \(JavaScriptProbeLifting.suffixCode)
+            """
+
+        let result = try runner.executeScript(script, withTimeout: 10)
+        #expect(result.isSuccess, "\(result.output)\n\(result.error)")
+
+        let prefix = "PROBING_RESULTS: "
+        let resultLine = try #require(
+            result.output.split(whereSeparator: \.isNewline).first { $0.hasPrefix(prefix) })
+        let jsonData = Data(resultLine.dropFirst(prefix.count).utf8)
+        let decoded = try JSONDecoder().decode(
+            [String: [String: [String: Int]]].self, from: jsonData)
+
+        let v0Loads = try #require(decoded["v0"]?["loads"])
+        #expect(v0Loads.count == 100)
+
+        let v1Loads = try #require(decoded["v1"]?["loads"])
+        #expect(v1Loads["repeated"] == 0)
+        #expect(v1Loads["other"] == 0)
+        #expect(v1Loads.count == 2)
+
+        let totalRecorded = decoded.values.reduce(0) { sum, entry in
+            sum + (entry["loads"]?.count ?? 0) + (entry["stores"]?.count ?? 0)
+        }
+        #expect(totalRecorded == 5000)
     }
 }

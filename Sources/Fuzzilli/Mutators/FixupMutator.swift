@@ -322,7 +322,8 @@ public class FixupMutator: RuntimeAssistedMutator {
             if line.hasPrefix(errorMarker) {
                 if isKnownRuntimeError(line) { return (nil, .instrumentedProgramFailed) }
                 // Everything else is unexpected and probably means that there's a bug in the JavaScript implementation, so treat that as an error.
-                logger.error("Fixup failed: \(line.dropFirst(errorMarker.count))")
+                logger.error(
+                    "Fixup failed: \(truncateForLogging(line.dropFirst(errorMarker.count)))")
                 // We could still continue here, but since this case is unexpected, it may be better to log this as a failure in our statistics.
                 return (nil, .unexpectedError)
             } else if line.hasPrefix(failureMarker) {
@@ -343,7 +344,7 @@ public class FixupMutator: RuntimeAssistedMutator {
             } else if line.hasPrefix(actionMarker) {
                 let payload = Data(line.dropFirst(actionMarker.count).utf8)
                 guard let action = try? actionDecoder.decode(Action.self, from: payload) else {
-                    logger.error("Failed to decode JSON payload in \"\(line)\"")
+                    logger.error("Failed to decode JSON payload in \"\(truncateForLogging(line))\"")
                     return (nil, .unexpectedError)
                 }
                 guard actions.keys.contains(action.id) else {
@@ -361,7 +362,7 @@ public class FixupMutator: RuntimeAssistedMutator {
                 seenActions.insert(action.id)
                 actions[action.id] = action
             } else {
-                logger.error("Invalid fixup result: \(line)")
+                logger.error("Invalid fixup result: \(truncateForLogging(line))")
                 return (nil, .unexpectedError)
             }
         }
