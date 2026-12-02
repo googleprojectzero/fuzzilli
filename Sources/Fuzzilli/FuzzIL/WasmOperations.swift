@@ -22,6 +22,9 @@ struct WasmConstants {
     static let specMaxWasmMem32Pages: Int = 65536  // 4GB
     static let specMaxWasmMem64Pages: Int = 262144  // 16GB
 
+    static let minI31: Int64 = -(1 << 30)  // -1_073_741_824
+    static let maxI31: Int64 = (1 << 30) - 1  // 1_073_741_823
+
     static func specMaxWasmMemPages(isMemory64: Bool) -> Int {
         return isMemory64 ? specMaxWasmMem64Pages : specMaxWasmMem32Pages
     }

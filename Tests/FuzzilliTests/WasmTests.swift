@@ -1303,6 +1303,8 @@ struct WasmFoundationTests {
 
             let obj = b.createObject(with: ["a": b.loadInt(42)])
             let intVal = b.loadInt(7)
+            let minI31Val = b.loadInt(WasmConstants.minI31)
+            let maxI31Val = b.loadInt(WasmConstants.maxI31)
             let bigIntVal = b.loadBigInt(9)
             let floatVal = b.loadFloat(3.5)
 
@@ -1318,6 +1320,10 @@ struct WasmFoundationTests {
                 value: .wasmf64(0), isMutable: false, initialValue: floatVal)
             let i31Global = b.createWasmGlobal(
                 value: .i31ref, isMutable: false, initialValue: intVal)
+            let i31MinGlobal = b.createWasmGlobal(
+                value: .i31ref, isMutable: false, initialValue: minI31Val)
+            let i31MaxGlobal = b.createWasmGlobal(
+                value: .i31ref, isMutable: true, initialValue: maxI31Val)
 
             #expect(
                 b.type(of: externGlobal).wasmGlobalType
@@ -1330,6 +1336,7 @@ struct WasmFoundationTests {
                 wasmModule.addWasmFunction(
                     with: [] => [
                         .wasmExternRef(), .wasmi32, .wasmi64, .wasmf32, .wasmf64, .wasmI31Ref(),
+                        .wasmI31Ref(), .wasmI31Ref(),
                     ]
                 ) { function, _, _ in
                     [
@@ -1339,6 +1346,8 @@ struct WasmFoundationTests {
                         function.wasmLoadGlobal(globalVariable: f32Global),
                         function.wasmLoadGlobal(globalVariable: f64Global),
                         function.wasmLoadGlobal(globalVariable: i31Global),
+                        function.wasmLoadGlobal(globalVariable: i31MinGlobal),
+                        function.wasmLoadGlobal(globalVariable: i31MaxGlobal),
                     ]
                 }
             }
@@ -1352,7 +1361,7 @@ struct WasmFoundationTests {
                 withArgs: [
                     b.compare(b.getElement(0, of: fromWasm), with: obj, using: .strictEqual)
                 ])
-            for i: Int64 in 1...5 {
+            for i: Int64 in 1...7 {
                 b.callFunction(outputFunc, withArgs: [b.getElement(i, of: fromWasm)])
             }
 
@@ -1362,7 +1371,8 @@ struct WasmFoundationTests {
         }
 
         testForOutput(
-            program: jsProg, runner: runner, outputString: "42\ntrue\n7\n9\n3.5\n3.5\n7\n")
+            program: jsProg, runner: runner,
+            outputString: "42\ntrue\n7\n9\n3.5\n3.5\n7\n-1073741824\n1073741823\n")
     }
 
     @Test func testGlobalI31Ref() throws {

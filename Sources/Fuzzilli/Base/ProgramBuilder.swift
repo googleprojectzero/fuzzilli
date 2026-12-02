@@ -346,6 +346,27 @@ public class ProgramBuilder {
         }
     }
 
+    /// Returns a random signed 31-bit integer in [-2^30, 2^30 - 1], valid for Wasm i31ref.
+    public func randomI31() -> Int64 {
+        let interestingI31s = fuzzer.environment.interestingIntegers.filter {
+            $0 >= WasmConstants.minI31 && $0 <= WasmConstants.maxI31
+        }
+        if !interestingI31s.isEmpty && probability(0.5) {
+            return chooseUniform(from: interestingI31s)
+        } else {
+            return withEqualProbability(
+                {
+                    Int64.random(in: -0x10...0x10)
+                },
+                {
+                    Int64.random(in: -0x10000...0x10000)
+                },
+                {
+                    Int64.random(in: WasmConstants.minI31...WasmConstants.maxI31)
+                })
+        }
+    }
+
     /// Returns a random integer value suitable as size of for example an array.
     /// The returned value is guaranteed to be positive.
     public func randomSize(upTo maximum: Int64 = 0x1_0000_0000) -> Int64 {

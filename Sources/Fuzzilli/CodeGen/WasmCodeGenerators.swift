@@ -127,29 +127,31 @@ public let WasmCodeGenerators: [CodeGenerator] = [
     ) { b in
         let value = b.randomWasmGlobal(forContext: .javascript)
         var initialValue: Variable? = nil
-        if b.hasVisibleJsVariables {
-            switch value {
-            case .externref:
-                // Wrap JS objects in externref globals, so that Wasm can e.g. use them as
-                // prototypes for structs with custom descriptors.
-                if probability(0.8) {
-                    initialValue = b.randomVariable(forUseAs: .object())
-                }
-            case .wasmi32, .i31ref:
-                if probability(0.5) {
-                    initialValue = b.randomVariable(ofType: .integer)
-                }
-            case .wasmf32, .wasmf64:
-                if probability(0.5) {
-                    initialValue = b.randomVariable(ofType: .number)
-                }
-            case .wasmi64:
-                if probability(0.5) {
-                    initialValue = b.randomVariable(ofType: .bigint)
-                }
-            default:
-                break
+        switch value {
+        case .i31ref:
+            if probability(0.5) {
+                initialValue = b.loadInt(b.randomI31())
             }
+        case .externref:
+            // Wrap JS objects in externref globals, so that Wasm can e.g. use them as
+            // prototypes for structs with custom descriptors.
+            if b.hasVisibleJsVariables && probability(0.8) {
+                initialValue = b.randomVariable(forUseAs: .object())
+            }
+        case .wasmi32:
+            if b.hasVisibleJsVariables && probability(0.5) {
+                initialValue = b.randomVariable(ofType: .integer)
+            }
+        case .wasmf32, .wasmf64:
+            if b.hasVisibleJsVariables && probability(0.5) {
+                initialValue = b.randomVariable(ofType: .number)
+            }
+        case .wasmi64:
+            if b.hasVisibleJsVariables && probability(0.5) {
+                initialValue = b.randomVariable(ofType: .bigint)
+            }
+        default:
+            break
         }
         b.createWasmGlobal(value: value, isMutable: probability(0.5), initialValue: initialValue)
     },
