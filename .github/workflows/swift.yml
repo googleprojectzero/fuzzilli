@@ -40,11 +40,6 @@ jobs:
       - name: Install Node.js dependencies for Compiler/Parser tests
         working-directory: ./Sources/Fuzzilli/Compiler/Parser
         run: npm install
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 28-nightly
-      - name: V8 version used by Node.js
-        run: node -p process.versions.v8
       - name: Swift Version
         run: swift --version
       - name: Build
@@ -56,8 +51,6 @@ jobs:
       - name: Run presubmit checks
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.kind == 'debug' }}
         run: python3 Tools/presubmit.py
-      - name: Run tests with Node.js
-        run: Tools/run_tests.py Tests/failing_nodejs.txt -c ${{ matrix.kind }} --no-parallel
       - name: Run tests with d8
         run: FUZZILLI_TEST_SHELL=~/.jsvu/engines/v8/v8 Tools/run_tests.py Tests/failing_jsvu.txt -c ${{ matrix.kind }} --no-parallel
 
