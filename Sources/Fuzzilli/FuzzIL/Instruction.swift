@@ -2744,7 +2744,8 @@ extension Instruction: ProtobufConvertible {
             op = Nop()
         case .createWasmGlobal(let p):
             op = CreateWasmGlobal(
-                value: convertWasmGlobal(p.wasmGlobal), isMutable: p.wasmGlobal.isMutable)
+                value: convertWasmGlobal(p.wasmGlobal), isMutable: p.wasmGlobal.isMutable,
+                hasInitialValue: inouts.count == 2)
         case .createWasmMemory(let p):
             let maxPages = p.wasmMemory.hasMaxPages ? Int(p.wasmMemory.maxPages) : nil
             op = CreateWasmMemory(

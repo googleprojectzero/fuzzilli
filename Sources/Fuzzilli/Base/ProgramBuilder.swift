@@ -4895,10 +4895,14 @@ public class ProgramBuilder {
         emit(Print(), withInputs: [value])
     }
 
+    /// Creates a `WebAssembly.Global`, optionally initialized with a JS value.
     @discardableResult
-    public func createWasmGlobal(value: WasmGlobal, isMutable: Bool) -> Variable {
-        let variable = emit(CreateWasmGlobal(value: value, isMutable: isMutable)).output
-        return variable
+    public func createWasmGlobal(
+        value: WasmGlobal, isMutable: Bool, initialValue: Variable? = nil
+    ) -> Variable {
+        let op = CreateWasmGlobal(
+            value: value, isMutable: isMutable, hasInitialValue: initialValue != nil)
+        return emit(op, withInputs: initialValue.map { [$0] } ?? []).output
     }
 
     @discardableResult
@@ -7156,7 +7160,8 @@ public class ProgramBuilder {
                 { .wasmf64(self.randomFloat()) },
                 { .wasmi32(Int32(truncatingIfNeeded: self.randomInt())) },
                 { .wasmi64(self.randomInt()) },
-                { .externref })
+                { .externref },
+                { .i31ref })
         case .wasm:
             // TODO: Add simd128 and nullrefs.
             return withEqualProbability(

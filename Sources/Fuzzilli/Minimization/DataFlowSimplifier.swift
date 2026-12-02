@@ -68,6 +68,10 @@ struct DataFlowSimplifier: Reducer {
                 // incorrect way.
                 return false
             }
+            if operation is CreateWasmGlobal {
+                // The (optional) input is the initial value, which can't replace the global itself.
+                return false
+            }
             if operation is WasmOperation {
                 guard operation.numOutputs == 1 else { return false }
                 let outputType = typer.type(of: helper.code[$0].output)

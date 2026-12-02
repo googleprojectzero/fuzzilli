@@ -1772,7 +1772,7 @@ public class JavaScriptLifter: Lifter {
                 let V = w.declare(instr.output)
                 let LET = w.varKeyword
                 let type = op.value.typeString()
-                let value = op.value.valueToString()
+                let value = op.hasInitialValue ? input(0).text : op.value.valueToString()
                 w.emit(
                     "\(LET) \(V) = new WebAssembly.Global({ value: \"\(type)\", mutable: \(op.isMutable) }, \(value));"
                 )

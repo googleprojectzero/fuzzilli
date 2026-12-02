@@ -1293,6 +1293,78 @@ struct WasmFoundationTests {
         testForOutput(program: jsProg, runner: runner, outputString: "undefined\nHello!\n")
     }
 
+    @Test func testGlobalFromJSWithInitialValue() throws {
+        let runner = JavaScriptExecutor()!
+        let liveTestConfig = Configuration(logLevel: .error, enableInspection: true)
+
+        let fuzzer = makeMockFuzzer(config: liveTestConfig, environment: JavaScriptEnvironment())
+        let jsProg = fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let obj = b.createObject(with: ["a": b.loadInt(42)])
+            let intVal = b.loadInt(7)
+            let bigIntVal = b.loadBigInt(9)
+            let floatVal = b.loadFloat(3.5)
+
+            let externGlobal = b.createWasmGlobal(
+                value: .externref, isMutable: false, initialValue: obj)
+            let i32Global = b.createWasmGlobal(
+                value: .wasmi32(0), isMutable: true, initialValue: intVal)
+            let i64Global = b.createWasmGlobal(
+                value: .wasmi64(0), isMutable: false, initialValue: bigIntVal)
+            let f32Global = b.createWasmGlobal(
+                value: .wasmf32(0), isMutable: true, initialValue: floatVal)
+            let f64Global = b.createWasmGlobal(
+                value: .wasmf64(0), isMutable: false, initialValue: floatVal)
+            let i31Global = b.createWasmGlobal(
+                value: .i31ref, isMutable: false, initialValue: intVal)
+
+            #expect(
+                b.type(of: externGlobal).wasmGlobalType
+                    == WasmGlobalType(valueType: .wasmExternRef(), isMutable: false))
+            #expect(
+                b.type(of: i31Global).wasmGlobalType
+                    == WasmGlobalType(valueType: .wasmI31Ref(), isMutable: false))
+
+            let module = b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(
+                    with: [] => [
+                        .wasmExternRef(), .wasmi32, .wasmi64, .wasmf32, .wasmf64, .wasmI31Ref(),
+                    ]
+                ) { function, _, _ in
+                    [
+                        function.wasmLoadGlobal(globalVariable: externGlobal),
+                        function.wasmLoadGlobal(globalVariable: i32Global),
+                        function.wasmLoadGlobal(globalVariable: i64Global),
+                        function.wasmLoadGlobal(globalVariable: f32Global),
+                        function.wasmLoadGlobal(globalVariable: f64Global),
+                        function.wasmLoadGlobal(globalVariable: i31Global),
+                    ]
+                }
+            }
+            let fromWasm = b.callMethod(module.getExportedMethod(at: 0), on: module.loadExports())
+
+            let outputFunc = b.createNamedVariable(forBuiltin: "output")
+            let value = b.getProperty("value", of: externGlobal)
+            b.callFunction(outputFunc, withArgs: [b.getProperty("a", of: value)])
+            b.callFunction(
+                outputFunc,
+                withArgs: [
+                    b.compare(b.getElement(0, of: fromWasm), with: obj, using: .strictEqual)
+                ])
+            for i: Int64 in 1...5 {
+                b.callFunction(outputFunc, withArgs: [b.getElement(i, of: fromWasm)])
+            }
+
+            let prog = b.finalize()
+            testAndCompareSerialization(program: prog)
+            return fuzzer.lifter.lift(prog)
+        }
+
+        testForOutput(
+            program: jsProg, runner: runner, outputString: "42\ntrue\n7\n9\n3.5\n3.5\n7\n")
+    }
+
     @Test func testGlobalI31Ref() throws {
         let runner = JavaScriptExecutor()!
         let liveTestConfig = Configuration(logLevel: .error, enableInspection: true)

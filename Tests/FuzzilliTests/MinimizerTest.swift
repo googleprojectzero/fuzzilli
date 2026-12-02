@@ -42,6 +42,34 @@ struct MinimizerTests {
         }
     }
 
+    @Test func testDataFlowSimplifierKeepsWasmGlobalWithInitialValue() {
+        let evaluator = EvaluatorForMinimizationTests()
+        let fuzzer = makeMockFuzzer(evaluator: evaluator)
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let proto = b.createObject(with: [:])
+            let global = b.createWasmGlobal(
+                value: .externref, isMutable: false, initialValue: proto)
+            b.buildWasmModule { m in
+                m.addWasmFunction(with: [] => [.wasmExternRef()]) { f, _, _ in
+                    [f.wasmLoadGlobal(globalVariable: global)]
+                }
+            }
+
+            let originalProgram = b.finalize()
+            evaluator.setOriginalProgram(originalProgram)
+            let helper = MinimizationHelper(
+                for: ProgramAspects(outcome: .succeeded), forCode: originalProgram.code, of: fuzzer,
+                runningOnFuzzerQueue: true)
+
+            // Replacing the global by its initial value would break the WasmLoadGlobal.
+            DataFlowSimplifier().reduce(with: helper)
+
+            #expect(!helper.didReduce)
+        }
+    }
+
     @Test func testGenericInstructionMinimization() {
         let evaluator = EvaluatorForMinimizationTests()
         let fuzzer = makeMockFuzzer(evaluator: evaluator)

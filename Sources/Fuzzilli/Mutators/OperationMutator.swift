@@ -369,7 +369,9 @@ public class OperationMutator: BaseInstructionMutator {
                 .indexExactRef:
                 fatalError("JS globals cannot have Wasm index types")
             }
-            newOp = CreateWasmGlobal(value: wasmGlobal, isMutable: probability(0.5))
+            newOp = CreateWasmGlobal(
+                value: wasmGlobal, isMutable: probability(0.5),
+                hasInitialValue: op.hasInitialValue)
         case .createWasmMemory(let op):
             let isShared = op.memType.isShared
             let isMemory64 = op.memType.isMemory64

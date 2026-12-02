@@ -6547,6 +6547,44 @@ struct LifterTests {
         }
     }
 
+    @Test func testCreateWasmGlobalInitialValueLifting() {
+        let fuzzer = makeMockFuzzer()
+        fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+
+            let obj = b.createObject(with: ["a": b.loadInt(42)])
+            let intVal = b.loadInt(7)
+            let bigIntVal = b.loadBigInt(9)
+            let floatVal = b.loadFloat(3.5)
+
+            b.createWasmGlobal(value: .externref, isMutable: false, initialValue: obj)
+            b.createWasmGlobal(value: .externref, isMutable: true, initialValue: obj)
+            b.createWasmGlobal(value: .wasmi32(0), isMutable: true, initialValue: intVal)
+            b.createWasmGlobal(value: .wasmi64(0), isMutable: false, initialValue: bigIntVal)
+            b.createWasmGlobal(value: .wasmf32(0), isMutable: true, initialValue: floatVal)
+            b.createWasmGlobal(value: .wasmf64(0), isMutable: false, initialValue: floatVal)
+            b.createWasmGlobal(value: .i31ref, isMutable: false, initialValue: intVal)
+            b.createWasmGlobal(value: .externref, isMutable: true)
+
+            let program = b.finalize()
+            let actual = fuzzer.lifter.lift(program)
+
+            let expected = """
+                const v1 = { a: 42 };
+                let v5 = new WebAssembly.Global({ value: "externref", mutable: false }, v1);
+                let v6 = new WebAssembly.Global({ value: "externref", mutable: true }, v1);
+                let v7 = new WebAssembly.Global({ value: "i32", mutable: true }, 7);
+                let v8 = new WebAssembly.Global({ value: "i64", mutable: false }, 9n);
+                let v9 = new WebAssembly.Global({ value: "f32", mutable: true }, 3.5);
+                let v10 = new WebAssembly.Global({ value: "f64", mutable: false }, 3.5);
+                let v11 = new WebAssembly.Global({ value: "i31ref", mutable: false }, 7);
+                let v12 = new WebAssembly.Global({ value: "externref", mutable: true }, );
+
+                """
+            #expect(actual == expected)
+        }
+    }
+
     @Test func testWasmJSPrototypesConfigureAllLifting() {
         let config = Configuration(logLevel: .error, enableCustomDescriptors: true)
         let fuzzer = makeMockFuzzer(config: config)

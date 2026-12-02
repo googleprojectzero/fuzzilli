@@ -3153,16 +3153,21 @@ final class BindFunction: JsOperation {
 }
 
 // This instruction is used to create strongly typed WasmGlobals in the JS world that can be imported by a WasmModule.
+// The global can optionally be initialized with a JS value passed as the single input.
 final class CreateWasmGlobal: JsOperation {
     override var opcode: Opcode { .createWasmGlobal(self) }
 
     let value: WasmGlobal
     let isMutable: Bool
 
-    init(value: WasmGlobal, isMutable: Bool) {
+    var hasInitialValue: Bool { numInputs == 1 }
+
+    init(value: WasmGlobal, isMutable: Bool, hasInitialValue: Bool = false) {
         self.value = value
         self.isMutable = isMutable
-        super.init(numOutputs: 1, attributes: [.isMutable], requiredContext: [.javascript])
+        super.init(
+            numInputs: hasInitialValue ? 1 : 0, numOutputs: 1, attributes: [.isMutable],
+            requiredContext: [.javascript])
     }
 }
 

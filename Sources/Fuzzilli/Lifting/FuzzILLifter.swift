@@ -1014,8 +1014,9 @@ public class FuzzILLifter: Lifter {
 
         case .createWasmGlobal(let op):
             let isMutable = op.isMutable ? ", mutable" : ""
+            let value = op.hasInitialValue ? input(0) : op.value.valueToString()
             w.emit(
-                "\(output()) <- CreateWasmGlobal \(op.value.typeString()): \(op.value.valueToString())\(isMutable)"
+                "\(output()) <- CreateWasmGlobal \(op.value.typeString()): \(value)\(isMutable)"
             )
 
         case .createWasmMemory(let op):

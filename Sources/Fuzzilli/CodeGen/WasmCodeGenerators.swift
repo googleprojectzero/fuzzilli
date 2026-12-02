@@ -125,8 +125,33 @@ public let WasmCodeGenerators: [CodeGenerator] = [
         inContext: .single(.javascript),
         produces: [ObjectGroup.jsWasmGlobal.instanceType], useInPrefix: true
     ) { b in
-        b.createWasmGlobal(
-            value: b.randomWasmGlobal(forContext: .javascript), isMutable: probability(0.5))
+        let value = b.randomWasmGlobal(forContext: .javascript)
+        var initialValue: Variable? = nil
+        if b.hasVisibleJsVariables {
+            switch value {
+            case .externref:
+                // Wrap JS objects in externref globals, so that Wasm can e.g. use them as
+                // prototypes for structs with custom descriptors.
+                if probability(0.8) {
+                    initialValue = b.randomVariable(forUseAs: .object())
+                }
+            case .wasmi32, .i31ref:
+                if probability(0.5) {
+                    initialValue = b.randomVariable(ofType: .integer)
+                }
+            case .wasmf32, .wasmf64:
+                if probability(0.5) {
+                    initialValue = b.randomVariable(ofType: .number)
+                }
+            case .wasmi64:
+                if probability(0.5) {
+                    initialValue = b.randomVariable(ofType: .bigint)
+                }
+            default:
+                break
+            }
+        }
+        b.createWasmGlobal(value: value, isMutable: probability(0.5), initialValue: initialValue)
     },
 
     CodeGenerator(
@@ -3373,13 +3398,12 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         let function = b.currentWasmModule.currentWasmFunction
 
         func randomExternRef() -> Variable {
-            // Only mutable externref globals can hold JS objects (assigned via their `value`).
+            // Externref globals frequently hold JS objects (see WasmGlobalGenerator).
             if probability(0.75),
                 let global = b.findVariable(satisfying: {
                     let t = b.type(of: $0)
                     return t.Is(.object(ofGroup: "WasmGlobal"))
                         && t.wasmGlobalType?.valueType == .wasmExternRef()
-                        && t.wasmGlobalType?.isMutable == true
                 })
             {
                 return function.wasmLoadGlobal(globalVariable: global)
