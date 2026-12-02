@@ -123,7 +123,7 @@ let BytecodeFuzzer = ProgramTemplate("BytecodeFuzzer") { b in
     b.callFunction(f, withArgs: b.randomArguments(forCalling: f))
 
     // Get the Bytecode object
-    let bytecodeObj = b.eval("%GetBytecode(%@)", with: [f], hasOutput: true)!
+    let bytecodeObj = b.v8Native.getBytecode(f)
 
     // Wrap the bytecode in a Uint8Array
     let bytecode = b.getProperty("bytecode", of: bytecodeObj)
@@ -146,7 +146,7 @@ let BytecodeFuzzer = ProgramTemplate("BytecodeFuzzer") { b in
     }
 
     // Install the mutated bytecode
-    b.eval("%InstallBytecode(%@, %@)", with: [f, bytecodeObj])
+    b.v8Native.installBytecode(f, bytecodeObj)
 
     // Execute the new bytecode
     b.callFunction(f, withArgs: b.randomArguments(forCalling: f))

@@ -18,7 +18,7 @@
 private let HoleLeakGenerator = CodeGenerator(
     "HoleLeakGenerator", produces: [.jsAnything], useInPrefix: true
 ) { b in
-    b.eval("%LeakHole()", hasOutput: true)
+    b.v8Native.leakHole()
 }
 
 let v8HoleFuzzingProfile = Profile(
