@@ -1857,8 +1857,8 @@ public let CodeGenerators: [CodeGenerator] = [
                 b.doReturn(b.randomJsVariable())
                 b.emit(EndGeneratorFunction())
                 let f = b.runtimeData.pop("generatorFunction")
-                let (arguments, matches) = b.randomArguments(forCallingGuardableFunction: f)
-                b.callFunction(f, withArgs: arguments, guard: !matches)
+                // Calling the generator function doesn't execute the body yet, so no guard needed.
+                b.callFunction(f, withArgs: b.randomArguments(forCalling: f))
             },
         ]),
 
@@ -1897,8 +1897,8 @@ public let CodeGenerators: [CodeGenerator] = [
                 b.doReturn(b.randomJsVariable())
                 b.emit(EndAsyncFunction())
                 let f = b.runtimeData.pop("asyncFunction")
-                let (arguments, matches) = b.randomArguments(forCallingGuardableFunction: f)
-                b.callFunction(f, withArgs: arguments, guard: !matches)
+                // Calling the async function doesn't throw (exceptions are converted to Promise rejections), so no guard needed.
+                b.callFunction(f, withArgs: b.randomArguments(forCalling: f))
             },
         ]),
 
@@ -1988,8 +1988,8 @@ public let CodeGenerators: [CodeGenerator] = [
                 b.doReturn(b.randomJsVariable())
                 b.emit(EndAsyncGeneratorFunction())
                 let f = b.runtimeData.pop("asyncGeneratorFunction")
-                let (arguments, matches) = b.randomArguments(forCallingGuardableFunction: f)
-                b.callFunction(f, withArgs: arguments, guard: !matches)
+                // Calling the generator function doesn't execute the body yet, so no guard needed.
+                b.callFunction(f, withArgs: b.randomArguments(forCalling: f))
             },
         ]),
 
