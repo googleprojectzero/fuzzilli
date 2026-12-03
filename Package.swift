@@ -17,7 +17,7 @@
 import PackageDescription
 
 let swiftSettings: [SwiftSetting] = [
-    .unsafeFlags(["-warnings-as-errors"])
+    .treatAllWarnings(as: .error)
 ]
 
 let package = Package(
