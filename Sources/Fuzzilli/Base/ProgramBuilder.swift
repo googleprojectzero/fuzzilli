@@ -7182,7 +7182,8 @@ public class ProgramBuilder {
                 { .wasmi32(Int32(truncatingIfNeeded: self.randomInt())) },
                 { .wasmi64(self.randomInt()) },
                 { .externref },
-                { .i31ref })
+                { .i31ref },
+                { .anyref })
         case .wasm:
             // TODO: Add simd128 and nullrefs.
             return withEqualProbability(
@@ -7192,7 +7193,8 @@ public class ProgramBuilder {
                 { .wasmi64(self.randomInt()) },
                 { .externref },
                 { .exnref },
-                { .i31ref })
+                { .i31ref },
+                { .anyref })
         default:
             fatalError("Unsupported context \(context) for a WasmGlobal.")
         }

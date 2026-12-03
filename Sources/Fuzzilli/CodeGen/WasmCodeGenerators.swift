@@ -132,8 +132,8 @@ public let WasmCodeGenerators: [CodeGenerator] = [
             if probability(0.5) {
                 initialValue = b.loadInt(b.randomI31())
             }
-        case .externref:
-            // Wrap JS objects in externref globals, so that Wasm can e.g. use them as
+        case .externref, .anyref:
+            // Wrap JS objects in externref/anyref globals, so that Wasm can e.g. use them as
             // prototypes for structs with custom descriptors.
             if b.hasVisibleJsVariables && probability(0.8) {
                 initialValue = b.randomVariable(forUseAs: .object())

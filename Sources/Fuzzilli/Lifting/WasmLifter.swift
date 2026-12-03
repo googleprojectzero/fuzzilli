@@ -1196,14 +1196,8 @@ public class WasmLifter {
                         temporaryInstruction = Instruction(Consti32(value: val), output: Variable())
                     case .wasmi64(let val):
                         temporaryInstruction = Instruction(Consti64(value: val), output: Variable())
-                    case .externref:
-                        temp += try! Data([0xD0]) + encodeHeapType(.wasmExternRef()) + Data([0x0B])
-                        continue
-                    case .exnref:
-                        temp += try! Data([0xD0]) + encodeHeapType(.wasmExnRef()) + Data([0x0B])
-                        continue
-                    case .i31ref:
-                        temp += try! Data([0xD0]) + encodeHeapType(.wasmI31Ref()) + Data([0x0B])
+                    case .externref, .exnref, .i31ref, .anyref:
+                        temp += try Data([0xD0]) + encodeHeapType(global.toType()) + Data([0x0B])
                         continue
                     case .refFunc(_),
                         .imported(_),

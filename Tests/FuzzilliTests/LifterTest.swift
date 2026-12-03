@@ -6565,6 +6565,8 @@ struct LifterTests {
             b.createWasmGlobal(value: .wasmf64(0), isMutable: false, initialValue: floatVal)
             b.createWasmGlobal(value: .i31ref, isMutable: false, initialValue: intVal)
             b.createWasmGlobal(value: .externref, isMutable: true)
+            b.createWasmGlobal(value: .anyref, isMutable: false, initialValue: obj)
+            b.createWasmGlobal(value: .anyref, isMutable: true)
 
             let program = b.finalize()
             let actual = fuzzer.lifter.lift(program)
@@ -6579,6 +6581,8 @@ struct LifterTests {
                 let v10 = new WebAssembly.Global({ value: "f64", mutable: false }, 3.5);
                 let v11 = new WebAssembly.Global({ value: "i31ref", mutable: false }, 7);
                 let v12 = new WebAssembly.Global({ value: "externref", mutable: true }, );
+                let v13 = new WebAssembly.Global({ value: "anyref", mutable: false }, v1);
+                let v14 = new WebAssembly.Global({ value: "anyref", mutable: true }, null);
 
                 """
             #expect(actual == expected)

@@ -359,7 +359,8 @@ public class OperationMutator: BaseInstructionMutator {
                 wasmGlobal = .wasmi64(b.randomInt())
             case .externref,
                 .exnref,
-                .i31ref:
+                .i31ref,
+                .anyref:
                 return instr
             case .refFunc,
                 .imported:
@@ -497,7 +498,8 @@ public class OperationMutator: BaseInstructionMutator {
                         .wasmi32(Int32(truncatingIfNeeded: b.randomInt()))
                     case .wasmi64:
                         .wasmi64(b.randomInt())
-                    case ILType.wasmExternRef(), ILType.wasmExnRef(), ILType.wasmI31Ref():
+                    case ILType.wasmExternRef(), ILType.wasmExnRef(), ILType.wasmI31Ref(),
+                        ILType.wasmAnyRef():
                         oldWasmGlobal
                     default:
                         fatalError("unexpected/unimplemented Value Type!")

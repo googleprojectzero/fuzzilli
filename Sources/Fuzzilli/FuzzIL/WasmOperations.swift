@@ -885,6 +885,7 @@ public enum WasmGlobal {
     case externref
     case exnref
     case i31ref
+    case anyref
     // function reference
     case refFunc(Int)
 
@@ -911,6 +912,8 @@ public enum WasmGlobal {
             return .wasmExnRef()
         case .i31ref:
             return .wasmI31Ref()
+        case .anyref:
+            return .wasmAnyRef()
         case .indexRef:
             // The specific type definition is available as an input to the defining instruction.
             // Here we just return the generic representation so that we know it's a reference type.
@@ -941,6 +944,8 @@ public enum WasmGlobal {
             return "exnref"
         case .i31ref:
             return "i31ref"
+        case .anyref:
+            return "anyref"
         default:
             fatalError("Unimplemented / unhandled")
         }
@@ -973,6 +978,7 @@ public enum WasmGlobal {
             return ""
         case .exnref,
             .i31ref,
+            .anyref,
             .indexRef,
             .indexExactRef:
             return "null"
