@@ -1453,16 +1453,18 @@ extension ILType {
         ILType.iterable()
         + ILType.object(ofGroup: "Arguments", withProperties: ["length", "callee"])
 
+    private static let iteratorMethods = [
+        "next", "return", "map", "filter", "take", "drop", "flatMap", "reduce",
+        "toArray", "forEach", "some", "every", "find", "join", "includes", "chunks",
+        "windows",
+    ]
+
     /// Type of a JavaScript Iterator object.
     public static let jsIterator =
         ILType.iterable()
         + ILType.object(
             ofGroup: "Iterator",
-            withMethods: [
-                "next", "return", "map", "filter", "take", "drop", "flatMap", "reduce",
-                "toArray", "forEach", "some", "every", "find", "join", "includes", "chunks",
-                "windows",
-            ])
+            withMethods: iteratorMethods)
 
     /// Type of an iterator result object, returned by next(), return() and throw() of builtin
     /// iterators and generators. Self-built object literals with "done" and "value" properties
@@ -1478,7 +1480,7 @@ extension ILType {
     public static func createJsGeneratorType(ofYieldType yieldType: ILType = .jsAnything) -> ILType
     {
         return ILType.iterable(ofElementType: yieldType)
-            + ILType.object(ofGroup: "Generator", withMethods: ["next", "return", "throw"])
+            + ILType.object(ofGroup: "Generator", withMethods: iteratorMethods + ["throw"])
     }
 
     /// Type of a JavaScript generator object.
@@ -2392,29 +2394,31 @@ extension ObjectGroup {
         ofName: "IteratorWindowsUndersized",
         withValues: ["only-full", "allow-partial"])
 
+    private static let iteratorMethodTypes: [String: Signature] = [
+        "next": [.opt(.jsAnything)] => .jsIteratorResult,
+        "return": [.opt(.jsAnything)] => .jsIteratorResult,
+        "map": [.function()] => .jsIterator,
+        "filter": [.function()] => .jsIterator,
+        "take": [.integer] => .jsIterator,
+        "drop": [.integer] => .jsIterator,
+        "flatMap": [.function()] => .jsIterator,
+        "reduce": [.function(), .opt(.jsAnything)] => .jsAnything,
+        "toArray": [] => .jsArray,
+        "forEach": [.function()] => .undefined,
+        "some": [.function()] => .boolean,
+        "every": [.function()] => .boolean,
+        "find": [.function()] => .jsAnything,
+        "join": [.opt(.string)] => .jsString,
+        "includes": [.jsAnything, .opt(.integer)] => .boolean,
+        "chunks": [.integer] => .jsIterator,
+        "windows": [.integer, .opt(jsIteratorWindowsUndersizedEnum)] => .jsIterator,
+    ]
+
     public static let jsIterator = ObjectGroup(
         name: "Iterator",
         instanceType: .jsIterator,
         properties: [:],
-        methods: [
-            "next": [.opt(.jsAnything)] => .jsIteratorResult,
-            "return": [.opt(.jsAnything)] => .jsIteratorResult,
-            "map": [.function()] => .jsIterator,
-            "filter": [.function()] => .jsIterator,
-            "take": [.integer] => .jsIterator,
-            "drop": [.integer] => .jsIterator,
-            "flatMap": [.function()] => .jsIterator,
-            "reduce": [.function(), .opt(.jsAnything)] => .jsAnything,
-            "toArray": [] => .jsArray,
-            "forEach": [.function()] => .undefined,
-            "some": [.function()] => .boolean,
-            "every": [.function()] => .boolean,
-            "find": [.function()] => .jsAnything,
-            "join": [.opt(.string)] => .jsString,
-            "includes": [.jsAnything, .opt(.integer)] => .boolean,
-            "chunks": [.integer] => .jsIterator,
-            "windows": [.integer, .opt(jsIteratorWindowsUndersizedEnum)] => .jsIterator,
-        ]
+        methods: iteratorMethodTypes
     )
 
     // next and return are part of the Iterator protocol, not Iterator.prototype.
@@ -2453,11 +2457,9 @@ extension ObjectGroup {
         name: "Generator",
         instanceType: .jsGenerator,
         properties: [:],
-        methods: [
-            "next": [.opt(.jsAnything)] => .jsIteratorResult,
-            "return": [.opt(.jsAnything)] => .jsIteratorResult,
-            "throw": [.opt(.jsAnything)] => .jsIteratorResult,
-        ]
+        methods: iteratorMethodTypes.merging([
+            "throw": [.opt(.jsAnything)] => .jsIteratorResult
+        ]) { _, _ in fatalError("duplicate method") }
     )
 
     public static let jsAsyncGenerators = ObjectGroup(
