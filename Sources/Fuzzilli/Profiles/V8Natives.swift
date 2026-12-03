@@ -26,12 +26,10 @@ public enum V8RuntimeNative: String, CaseIterable {
     case deoptimizeNow = "DeoptimizeNow"
     case inlineDeoptimizeNow = "_DeoptimizeNow"
     case disableEagerInlining = "DisableEagerInlining"
-    case getBytecode = "GetBytecode"
     case getHoleNaN = "GetHoleNaN"
     case getUndefinedNaN = "GetUndefinedNaN"
     case getUndetectable = "GetUndetectable"
     case heapObjectVerify = "HeapObjectVerify"
-    case installBytecode = "InstallBytecode"
     case leakHole = "LeakHole"
     case majorGCForCompilerTesting = "MajorGCForCompilerTesting"
     case neverOptimizeFunction = "NeverOptimizeFunction"
@@ -53,8 +51,6 @@ public enum V8RuntimeNative: String, CaseIterable {
         switch self {
         case .leakHole:
             return "--hole-fuzzing"
-        case .getBytecode, .installBytecode:
-            return "--sandbox-fuzzing"
         default:
             return nil
         }
@@ -127,11 +123,6 @@ public struct V8NativesBuilder {
     }
 
     @discardableResult
-    public func getBytecode(_ f: Variable) -> Variable {
-        emitWithOutput(.getBytecode, args: [f])
-    }
-
-    @discardableResult
     public func getHoleNaN() -> Variable {
         emitWithOutput(.getHoleNaN)
     }
@@ -148,10 +139,6 @@ public struct V8NativesBuilder {
 
     public func heapObjectVerify(_ obj: Variable) {
         emit(.heapObjectVerify, args: [obj])
-    }
-
-    public func installBytecode(_ f: Variable, _ bytecode: Variable) {
-        emit(.installBytecode, args: [f, bytecode])
     }
 
     @discardableResult

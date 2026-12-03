@@ -19,10 +19,7 @@ import Testing
 struct V8NativesTests {
     @Test(.enabled(if: JavaScriptExecutor(type: .user) != nil))
     func testAllV8NativesEnabledInD8() throws {
-        // Check default natives (`nil`) and `--hole-fuzzing`. `--sandbox-fuzzing` is skipped
-        // because `%InstallBytecode` is disabled under `--fuzzing` and `%GetBytecode` requires
-        // a `v8_enable_memory_corruption_api` build.
-        for flag in [nil, "--hole-fuzzing"] as [String?] {
+        for (flag, natives) in Dictionary(grouping: V8RuntimeNative.allCases, by: \.requiredFlag) {
             let args =
                 ["--fuzzing", "--allow-natives-syntax", "--print-fuzzing-natives"]
                 + (flag.map { [$0] } ?? [])
@@ -42,7 +39,7 @@ struct V8NativesTests {
                 })
             try #require(!enabled.isEmpty, "Failed to parse --print-fuzzing-natives output")
 
-            for native in V8RuntimeNative.allCases where native.requiredFlag == flag {
+            for native in natives {
                 #expect(
                     enabled.contains(native.rawValue),
                     "V8 native %\(native.rawValue) is not enabled in d8 with \(args)")
