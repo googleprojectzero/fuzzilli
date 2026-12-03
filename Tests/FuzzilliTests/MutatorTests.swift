@@ -1239,7 +1239,7 @@ struct MutatorTests {
 
     @Test func testFixupMutatorOnlyWorkerFunctions() {
         let fuzzer = makeMockFuzzer()
-        try fuzzer.sync {
+        fuzzer.sync {
             let b = fuzzer.makeBuilder()
             b.buildWorkerFunction(with: .parameters(n: 0)) { _ in
                 b.setProperty(

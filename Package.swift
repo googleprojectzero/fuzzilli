@@ -16,6 +16,10 @@
 
 import PackageDescription
 
+let swiftSettings: [SwiftSetting] = [
+    .unsafeFlags(["-warnings-as-errors"])
+]
+
 let package = Package(
     name: "Fuzzilli",
     platforms: [
@@ -75,19 +79,23 @@ let package = Package(
                 // The ast.proto file is required by the node.js parser
                 .copy("Protobuf/ast.proto"),
                 .copy("Compiler/Parser"),
-            ]),
+            ],
+            swiftSettings: swiftSettings),
 
         .executableTarget(
             name: "REPRLRun",
-            dependencies: ["libreprl"]),
+            dependencies: ["libreprl"],
+            swiftSettings: swiftSettings),
 
         .executableTarget(
             name: "FuzzilliCli",
-            dependencies: ["Fuzzilli"]),
+            dependencies: ["Fuzzilli"],
+            swiftSettings: swiftSettings),
 
         .executableTarget(
             name: "FuzzILTool",
-            dependencies: ["Fuzzilli"]),
+            dependencies: ["Fuzzilli"],
+            swiftSettings: swiftSettings),
 
         // Tool that runs d8 in Dumpling mode. First time it runs with Maglev
         // and Turbofan. Second time without. In both runs frames are dumped
@@ -96,14 +104,19 @@ let package = Package(
         // in V8.
         .executableTarget(
             name: "RelateTool",
-            dependencies: ["Fuzzilli"]),
+            dependencies: ["Fuzzilli"],
+            swiftSettings: swiftSettings),
 
-        .executableTarget(name: "FuzzilliDetectMissingBuiltins", dependencies: ["Fuzzilli"]),
+        .executableTarget(
+            name: "FuzzilliDetectMissingBuiltins",
+            dependencies: ["Fuzzilli"],
+            swiftSettings: swiftSettings),
 
         .testTarget(
             name: "FuzzilliTests",
             dependencies: ["Fuzzilli", .product(name: "Algorithms", package: "swift-algorithms")],
-            resources: [.copy("CompilerTests")]),
+            resources: [.copy("CompilerTests")],
+            swiftSettings: swiftSettings),
     ],
     swiftLanguageModes: [.v5]
 )

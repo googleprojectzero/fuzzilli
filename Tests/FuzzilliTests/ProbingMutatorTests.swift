@@ -44,7 +44,7 @@ import Testing
 
     @Test func testProbingMutatorOnlyWorkerFunctions() {
         let fuzzer = makeMockFuzzer()
-        try fuzzer.sync {
+        fuzzer.sync {
             let b = fuzzer.makeBuilder()
             let _ = b.buildWorkerFunction(with: .parameters(n: 1)) { args in
                 let v1 = b.loadInt(1)
