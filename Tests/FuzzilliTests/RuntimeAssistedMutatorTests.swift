@@ -61,7 +61,8 @@ struct RuntimeAssistedMutatorTests {
                 }
             }
 
-            _ = mutator.mutate(program, using: b, for: fuzzer)
+            let result = mutator.mutate(program, using: b, for: fuzzer)
+            #expect(result == nil)
         }
 
         let waitResult = semaphore.wait(timeout: .now() + 5)
@@ -90,7 +91,8 @@ struct RuntimeAssistedMutatorTests {
                 }
             }
 
-            _ = mutator.mutate(program, using: b, for: fuzzer)
+            let result = mutator.mutate(program, using: b, for: fuzzer)
+            #expect(result == nil)
         }
 
         let waitResult = semaphore.wait(timeout: .now() + 5)
@@ -131,7 +133,8 @@ struct RuntimeAssistedMutatorTests {
                 semaphore.signal()
             }
 
-            _ = mutator.mutate(program, using: b, for: fuzzer)
+            let result = mutator.mutate(program, using: b, for: fuzzer)
+            #expect(result == nil)
         }
 
         let waitResult = semaphore.wait(timeout: .now() + 5)

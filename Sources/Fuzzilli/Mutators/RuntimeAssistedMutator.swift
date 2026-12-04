@@ -181,9 +181,9 @@ public class RuntimeAssistedMutator: Mutator {
             // This is also somewhat unexpected, but can happen, generally for one of two reasons:
             // 1. The instrumented code performs new actions (e.g. in case of the ExplorationMutator) and those cause a crash
             // 2. Some part of the instrumentation logic caused a crash. For example, if an object is already in an inconsistent state, inspecting it may cause a crash
-            // In this case we still try to process the instrumentation output (if any) and produce the final, uninstrumented program
-            // so that we obtain reliable testcase for crashes due to (1). However, to not loose crashes due to (2), we also
-            // report the instrumented program as crashing here. We may therefore end up with two crashes from one mutation.
+            // In this case we first try to process the instrumentation output (if any) and check whether the resulting
+            // uninstrumented program crashes as well, so that we obtain a cleaner testcase for (1). Otherwise, to not
+            // lose crashes due to (2), we report the instrumented program as crashing.
 
             let stdout = oldFuzzout + "\n" + oldStdout
 
@@ -229,6 +229,7 @@ public class RuntimeAssistedMutator: Mutator {
                 programToReport, withSignal: signal,
                 withStderr: oldStderr, withStdout: stdout, origin: .local,
                 withExectime: execution.execTime)
+            return failure(.instrumentedProgramCrashed)
         case .succeeded:
             // The expected case.
             break
