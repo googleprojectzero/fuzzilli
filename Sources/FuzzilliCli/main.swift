@@ -126,6 +126,8 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
             --tag=tag                    : Optional string tag associated with this instance which will be stored in the settings.json file as well as in crashing samples.
                                            This can for example be used to remember the target revision that is being fuzzed.
             --wasm                       : Enable Wasm CodeGenerators (see WasmCodeGenerators.swift).
+            --no-wasm                    : Disable Wasm CodeGenerators. This is currently the default, so the flag has no
+                                           effect yet.
             --wasm-features=features     : Enable experimental Wasm features. A comma-separated list. Available: "custom-descriptors".
             --wasm-opt-path=path         : Path to the wasm-opt binary to enable Binaryen Wasm generation.
             --forDifferentialFuzzing     : Enable additional features for better support of external differential fuzzing.
@@ -221,6 +223,9 @@ let argumentRandomization = args.has("--argumentRandomization")
 let additionalArguments = args["--additionalArguments"] ?? ""
 let tag = args["--tag"]
 let enableWasm = args.has("--wasm")
+// Wasm is currently disabled by default, so --no-wasm has no effect yet. It is already accepted so
+// that callers can state their choice explicitly before the default changes.
+_ = args.has("--no-wasm")
 let wasmFeaturesRaw = args["--wasm-features"]?.split(separator: ",").map(String.init) ?? []
 let validWasmFeatures = ["custom-descriptors"]
 if let unknownFeature = wasmFeaturesRaw.first(where: { !validWasmFeatures.contains($0) }) {
