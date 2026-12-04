@@ -17,19 +17,24 @@
 /// Variables names (numbers) are local to a program. Different programs
 /// will have the same variable names referring to different things.
 public struct Variable: Hashable, CustomStringConvertible {
-    // We assume that programs will always have less than 64k variables
-    private let num: UInt16?
+    // Programs are capped at `Code.maxNumberOfVariables` (0x10000). We store the number as UInt32
+    // (with UInt32.max as the uninitialized sentinel) only so mutators can temporarily overflow
+    // that limit while building a program and have the oversized result caught and discarded
+    // afterwards instead of trapping mid-construction.
+    private let num: UInt32
 
     public init(number: Int) {
-        self.num = UInt16(number)
+        precondition(Variable.isValidVariableNumber(number), "Invalid variable number: \(number)")
+        self.num = UInt32(number)
     }
 
     public init() {
-        self.num = nil
+        self.num = UInt32.max
     }
 
     public var number: Int {
-        return Int(num!)
+        precondition(num != UInt32.max, "Accessed uninitialized Variable")
+        return Int(num)
     }
 
     public var description: String {
@@ -45,7 +50,7 @@ public struct Variable: Hashable, CustomStringConvertible {
     }
 
     public static func isValidVariableNumber(_ number: Int) -> Bool {
-        return UInt16(exactly: number) != nil
+        return number >= 0 && number < Int(UInt32.max)
     }
 }
 

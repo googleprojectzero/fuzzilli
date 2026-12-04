@@ -528,6 +528,10 @@ public class Fuzzer {
             return finish(.dropped)
         }
 
+        if !program.code.isWithinLimits {
+            return finish(.dropped)
+        }
+
         if !config.isWasmEnabled && containsWasm(program) {
             if let path = config.storagePath {
                 // Create a folder to store the excluded program if not existent, yet.
@@ -659,11 +663,14 @@ public class Fuzzer {
 
         let foundAnyFunctionsToRemove = !variablesToReplaceWithDummy.isEmpty
         if foundAnyFunctionsToRemove {
-            return b.finalize()
-        } else {
-            // Just return the original program to avoid adding a dummy function when it isn't needed
-            return program
+            let modified = b.finalize()
+            if modified.code.isWithinLimits {
+                return modified
+            }
         }
+        // Just return the original program to avoid adding a dummy function when it isn't needed
+        // or when doing so would exceed the program limits.
+        return program
     }
 
     /// Imports and potentially modifies a  program into this fuzzer
@@ -758,8 +765,11 @@ public class Fuzzer {
                         }
                     }
                 }, catchBody: { _ in })
-            program = b.finalize()
-            result = importProgram(program, origin: origin)
+            let wrapped = b.finalize()
+            if wrapped.code.isWithinLimits {
+                program = wrapped
+                result = importProgram(program, origin: origin)
+            }
         }
 
         assert(Fuzzer.maxProgramImportFixupAttempts == 3)

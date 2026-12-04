@@ -91,6 +91,7 @@ public class MutationEngine: FuzzEngine {
         let b = fuzzer.makeBuilder()
         b.buildPrefix()
         b.append(program)
-        return b.finalize()
+        let prepared = b.finalize()
+        return prepared.code.isWithinLimits ? prepared : program
     }
 }

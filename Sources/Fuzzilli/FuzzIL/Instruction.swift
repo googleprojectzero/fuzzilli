@@ -29,10 +29,11 @@ public struct Instruction {
     ///      Next numInnerOutputs Variables: outputs only visible in the inner scope created by this instruction
     private let inouts_: [Variable]
 
-    /// The index of this instruction if it belongs to a `Code`, otherwise it is `UInt16.max`.
-    /// In practice, this does not limit the size of programs/code since that's already
-    /// limited by the fact that variables are UInt16 internally.
-    private var indexValue: UInt16 = UInt16.max
+    /// The index of this instruction if it belongs to a `Code`, otherwise `UInt32.max`.
+    /// Programs are capped at `Code.maxNumberOfInstructions` (0x10000); UInt32 is only used so
+    /// mutators can temporarily exceed that limit while building a program and have the oversized
+    /// result caught and discarded afterwards instead of trapping mid-construction.
+    private var indexValue: UInt32 = UInt32.max
 
     /// The number of input variables of this instruction.
     public var numInputs: Int {
@@ -138,7 +139,7 @@ public struct Instruction {
     /// The index of this instruction in the `Code` it belongs to.
     public var index: Int {
         // Check that this instruction belongs to a `Code` object, i.e. it has a proper value
-        assert(self.indexValue != UInt16.max)
+        assert(self.indexValue != UInt32.max)
         return Int(self.indexValue)
     }
 
@@ -253,7 +254,8 @@ public struct Instruction {
         self.op = op
         self.inouts_ = Array(inouts)
         if let idx = index {
-            self.indexValue = UInt16(idx)
+            assert(idx >= 0 && idx < Int(UInt32.max))
+            self.indexValue = UInt32(idx)
         }
     }
 
@@ -1991,7 +1993,12 @@ extension Instruction: ProtobufConvertible {
     }
 
     init(from proto: ProtobufType, with opCache: OperationCache?) throws {
-        guard proto.inouts.allSatisfy({ Variable.isValidVariableNumber(Int(clamping: $0)) }) else {
+        guard
+            proto.inouts.allSatisfy({
+                let num = Int(clamping: $0)
+                return Variable.isValidVariableNumber(num) && num < Code.maxNumberOfVariables
+            })
+        else {
             throw FuzzilliError.instructionDecodingError("invalid variables in instruction")
         }
         let inouts = proto.inouts.map({ Variable(number: Int($0)) })

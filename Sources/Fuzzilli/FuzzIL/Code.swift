@@ -16,8 +16,15 @@
 public struct Code: Collection {
     public typealias Element = Instruction
 
-    /// The maximum number of variables. This restriction arises from the fact that variables and instruction indices are stored internally as UInt16
+    /// The maximum number of variables in a program (64k).
+    /// Internally, `Variable` uses UInt32 only so mutators can temporarily exceed this limit
+    /// while building a program and have the oversized result caught and discarded afterwards.
     public static let maxNumberOfVariables = 0x10000
+
+    /// The maximum number of instructions in a program (64k).
+    /// Internally, `Instruction.indexValue` uses UInt32 only so mutators can temporarily exceed
+    /// this limit while building a program and have the oversized result caught and discarded afterwards.
+    public static let maxNumberOfInstructions = 0x10000
 
     /// Code is just a linear sequence of instructions.
     private var instructions = [Instruction]()
@@ -154,6 +161,12 @@ public struct Code: Collection {
             }
         }
         return nil
+    }
+
+    /// Whether this code is within the maximum instruction and variable limits.
+    public var isWithinLimits: Bool {
+        return count <= Code.maxNumberOfInstructions
+            && (lastVariable()?.number ?? -1) < Code.maxNumberOfVariables
     }
 
     /// Computes the next free variable in this code.

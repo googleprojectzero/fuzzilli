@@ -24,8 +24,11 @@ public class Mutator: Contributor {
         let b = fuzzer.makeBuilder(forMutating: program)
         b.traceHeader("Mutating \(program.id) with \(name)")
         self.invoked()
-        let program = mutate(program, using: b, for: fuzzer)
-        program?.contributors.insert(self)
+        guard let program = mutate(program, using: b, for: fuzzer), program.code.isWithinLimits
+        else {
+            return nil
+        }
+        program.contributors.insert(self)
         return program
     }
 

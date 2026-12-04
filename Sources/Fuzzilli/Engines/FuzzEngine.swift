@@ -39,11 +39,15 @@ public class FuzzEngine: ComponentBase {
         do {
             // An optional post processor can reject a sample right away with
             // the postProcessRejectionError.
-            program = try postProcessor?.process(rawProgram, for: fuzzer) ?? rawProgram
+            let processed = try postProcessor?.process(rawProgram, for: fuzzer) ?? rawProgram
+            program = processed.code.isWithinLimits ? processed : rawProgram
         } catch InternalError.postProcessRejection {
             return ExecutionOutcome.failed(1)
         } catch {
             fatalError("Unexpected error in post processor.")
+        }
+        guard program.code.isWithinLimits else {
+            return ExecutionOutcome.failed(1)
         }
         if program !== rawProgram {
             program.contributors.formUnion(rawProgram.contributors)

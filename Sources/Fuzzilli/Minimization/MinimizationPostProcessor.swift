@@ -32,6 +32,7 @@ struct MinimizationPostProcessor {
             // For every insertion, we also insert a placeholder Nop into the current code. This way, performing the insertions in step 2 becomes very cheap.
             let b = helper.fuzzer.makeBuilder()
             var lastInstr = Instruction(Nop())
+            var numInsertedInstructions = 0
 
             for instr in helper.code {
                 var addedInstruction: Instruction? = nil
@@ -114,9 +115,12 @@ struct MinimizationPostProcessor {
                     break
                 }
 
-                if let instr = addedInstruction {
+                if let instr = addedInstruction,
+                    helper.code.count + numInsertedInstructions < Code.maxNumberOfInstructions
+                {
                     changes.append((index: codeWithNops.count, newInstruction: instr))
                     codeWithNops.append(Instruction(Nop()))
+                    numInsertedInstructions += 1
                 }
                 if let instr = replacementInstruction {
                     changes.append((index: codeWithNops.count, newInstruction: instr))

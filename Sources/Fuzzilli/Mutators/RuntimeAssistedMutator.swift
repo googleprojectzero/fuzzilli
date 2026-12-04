@@ -36,6 +36,7 @@ public class RuntimeAssistedMutator: Mutator {
         case instrumentedProgramFailed = "Instrumented program failed"
         case instrumentedProgramTimedOut = "Instrumented program timed out"
         case noResults = "No results received"
+        case mutatedProgramTooLarge = "Mutated program too large"
         case unexpectedError = "Unexpected Error"
     }
     private var outcomeCounts = [Outcome: Int]()
@@ -147,7 +148,9 @@ public class RuntimeAssistedMutator: Mutator {
         -> Program?
     {
         // Build the instrumented program.
-        guard let instrumentedProgram = instrument(program, for: fuzzer) else {
+        guard let instrumentedProgram = instrument(program, for: fuzzer),
+            instrumentedProgram.code.isWithinLimits
+        else {
             return failure(.cannotInstrument)
         }
 
@@ -196,7 +199,7 @@ public class RuntimeAssistedMutator: Mutator {
             // This allows to use Fuzzilli's input minimization, which wouldn't work for the instrumented program.
             let (mutatedProgram, outcome) = process(
                 execution.fuzzout, ofInstrumentedProgram: instrumentedProgram, using: b)
-            if let mutatedProgram {
+            if let mutatedProgram, mutatedProgram.code.isWithinLimits {
                 assert(outcome == .success)
 
                 let execution = fuzzer.execute(
@@ -241,6 +244,10 @@ public class RuntimeAssistedMutator: Mutator {
             return failure(outcome)
         }
         assert(outcome == .success)
+
+        guard mutatedProgram.code.isWithinLimits else {
+            return failure(.mutatedProgramTooLarge)
+        }
 
         // Potentially log verbose statistics.
         producedSamples += 1

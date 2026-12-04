@@ -123,7 +123,7 @@ class MinimizationHelper {
         // it needs to renumber the variables afterwards as the code will otherwise always be rejected.
         totalReductions += 1
         assert(newCode.variablesAreNumberedContinuously())
-        guard newCode.isStaticallyValid() else {
+        guard newCode.isStaticallyValid(), newCode.isWithinLimits else {
             failedReductions += 1
             return false
         }

@@ -60,6 +60,11 @@ public class JavaScriptCompiler {
         }
 
         try code.check()
+        guard code.isWithinLimits else {
+            throw CompilerError.unsupportedFeatureError(
+                "Program exceeds maximum instruction or variable limit supported by FuzzIL"
+            )
+        }
 
         return Program(code: code)
     }
@@ -74,11 +79,11 @@ public class JavaScriptCompiler {
     /// Checks that the compiler hasn't exceeded the maximum number of variables or instructions that FuzzIL can represent.
     private func checkCapacity() throws {
         // Leave a safety margin so that AST nodes emitting multiple instructions or variables
-        // do not overflow UInt16 mid-node before the next capacity check.
+        // do not exceed the FuzzIL limits mid-node before the next capacity check.
         let safetyMargin = 100
         guard
             nextVariable < Code.maxNumberOfVariables - safetyMargin
-                && code.count < Int(UInt16.max) - safetyMargin
+                && code.count < Code.maxNumberOfInstructions - safetyMargin
         else {
             throw CompilerError.unsupportedFeatureError(
                 "Program exceeds maximum instruction or variable limit supported by FuzzIL"

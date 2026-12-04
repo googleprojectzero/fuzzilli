@@ -8073,8 +8073,10 @@ public class ProgramBuilder {
     }
 
     /// Returns the next free variable.
+    /// Allows temporarily exceeding `Code.maxNumberOfVariables` (up to the UInt32 storage limit)
+    /// so mutators can detect and discard oversized programs after building.
     func nextVariable() -> Variable {
-        assert(numVariables < Code.maxNumberOfVariables, "Too many variables")
+        assert(Variable.isValidVariableNumber(numVariables), "Too many variables")
         numVariables += 1
         return Variable(number: numVariables - 1)
     }

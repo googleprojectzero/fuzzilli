@@ -167,6 +167,12 @@ extension Program: ProtobufConvertible {
             )
         }
 
+        guard proto.code.count <= Code.maxNumberOfInstructions else {
+            throw FuzzilliError.programDecodingError(
+                "program exceeds maximum number of instructions (\(proto.code.count) > \(Code.maxNumberOfInstructions))"
+            )
+        }
+
         var code = Code(isBundle: proto.isBundle)
         for (i, protoInstr) in proto.code.enumerated() {
             do {
@@ -182,6 +188,11 @@ extension Program: ProtobufConvertible {
         } catch FuzzilliError.codeVerificationError(let reason) {
             throw FuzzilliError.programDecodingError(
                 "decoded code is not statically valid: \(reason)")
+        }
+
+        guard code.isWithinLimits else {
+            throw FuzzilliError.programDecodingError(
+                "decoded code exceeds maximum instruction or variable limits")
         }
 
         self.init(code: code)

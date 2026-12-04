@@ -31,7 +31,9 @@ public struct ProgramComments {
             case .footer:
                 return ProgramComments.footerIndex
             case .instruction(let index):
-                assert(index >= 0 && index <= UInt16.max)
+                // Allow indices beyond Code.maxNumberOfInstructions so oversized programs built
+                // during mutation can be discarded cleanly instead of asserting here.
+                assert(index >= 0 && index <= Int(Int32.max) - 2)
                 return Int32(index + 2)
             }
         }
