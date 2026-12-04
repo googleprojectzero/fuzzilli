@@ -13,13 +13,76 @@ let exclusionList: [String: [String]] = [
         // Helper for tests, not exposed in production and should not be fuzzed.
         "d8",
         // Things to make d8 a more useful repl, not exposed in production and not fuzzable.
-        "print", "printErr", "read", "readbuffer", "readline", "version", "write",
+        "load", "print", "printErr", "read", "readbuffer", "readline", "version", "write",
         // Things that exist in Chrome but have separate implementations in d8 and are therefore
         // probably not very interesting for fuzzing.
-        "console", "performance",
+        "console", "onerror", "performance",
+        // Calling setInterval without a matching clearInterval causes an infinite 0-delay
+        // macrotask loop in d8, hitting timeouts.
+        "clearInterval", "setInterval",
+        // Legacy RegExp shorthand aliases (duplicate of lastMatch/leftContext/rightContext/lastParen).
+        "RegExp.$&", "RegExp.$'", "RegExp.$+", "RegExp.$`",
         // TODO(mliedtke): https://crbug.com/488072252.
         "Realm",
     ]
+]
+
+// Read-only predicate, inspection, and debug/print V8 `%`-native prefixes/suffixes that are
+// exposed under `--fuzzing` for mjsunit corpus compatibility but are not useful to emit.
+let v8NativeExcludedPrefixes = [
+    "ActiveTierIs",
+    "Count",
+    "CurrentFrameIs",
+    "DebugPrint",
+    "DebugTrace",
+    "GlobalPrint",
+    "Has",
+    "Have",
+    "In",
+    "Is",
+    "PrintWithName",
+    "Trace",
+    "WasmDeopts",
+    "WasmGet",
+    "WasmNum",
+    "WasmSwitch",
+]
+
+let v8NativeExcludedSuffixes = [
+    "Protector"
+]
+
+// Individual read-only query, test-harness, and synchronization V8 `%`-natives not useful for
+// fuzzing.
+let v8NativeExclusionList: Set<String> = [
+    "BigIntMaxBits",
+    "BlockAt",
+    "BuildRefTypeBitfield",
+    "EstimateCurrentMemoryConsumption",
+    "GetFeedback",
+    "GetHoleNaNLower",
+    "GetHoleNaNUpper",
+    "GetOptimizationStatus",
+    "GetWasmExceptionTagId",
+    "GetWasmExceptionValues",
+    "GetWasmRecoveredTrapCount",
+    "GetWeakCollectionSize",
+    "ICsAreEnabled",
+    "RegexpHasBytecode",
+    "RegexpHasNativeCode",
+    "RegexpIsUnmodified",
+    "RegexpQuickCheckRejects",
+    "RegexpTypeTag",
+    "Resume",
+    "RunningInSimulator",
+    "StringIsOneByteRepresentation",
+    "StringToCString",
+    "StringUtf8Value",
+    "TakeHeapSnapshot",
+    "VerifyGetJSBuiltinState",
+    "WaitForBackgroundOptimization",
+    "WaitUntilBlocked",
+    "WasmCompiledExportWrappersCount",
 ]
 
 // Disable most logging. The JavaScriptEnvironment prints warning when trying to fetch types for
@@ -228,4 +291,40 @@ print(missingBuiltins.sorted().joined(separator: "\n"))
 if !potentiallyBroken.isEmpty {
     print("\nPotentially inaccessible but registered builtins: ")
     print(potentiallyBroken.sorted().joined(separator: "\n"))
+}
+
+if jsshellArguments.contains("--allow-natives-syntax") {
+    let nativesRunner = JavaScriptExecutor(
+        withExecutablePath: args[0],
+        arguments: jsshellArguments + ["--print-fuzzing-natives"],
+        env: [])
+    let nativesResult = try nativesRunner.executeScript("", withTimeout: 10)
+    guard nativesResult.isSuccess, !nativesResult.output.isEmpty else {
+        fatalError(
+            "Failed to query V8 fuzzing natives via --print-fuzzing-natives: \(nativesResult.error)\n\(nativesResult.output)"
+        )
+    }
+
+    let usedNatives = Set(V8RuntimeNative.allCases.map(\.rawValue))
+    let missingNatives = nativesResult.output
+        .split(whereSeparator: \.isNewline)
+        .filter { line in
+            guard line.hasPrefix("%"), line.hasSuffix(")"),
+                let openParen = line.firstIndex(of: "(")
+            else {
+                fatalError("Unexpected --print-fuzzing-natives output line: \(line)")
+            }
+            let name = String(line[line.index(after: line.startIndex)..<openParen])
+            return !usedNatives.contains(name)
+                && !v8NativeExclusionList.contains(name)
+                && !v8NativeExcludedPrefixes.contains(where: name.hasPrefix)
+                && !v8NativeExcludedSuffixes.contains(where: name.hasSuffix)
+        }
+        .map(String.init)
+        .sorted()
+
+    if !missingNatives.isEmpty {
+        print("\nMissing V8 fuzzing natives:")
+        print(missingNatives.joined(separator: "\n"))
+    }
 }
