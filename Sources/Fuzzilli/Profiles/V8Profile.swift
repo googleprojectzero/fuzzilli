@@ -142,5 +142,7 @@ public let v8Profile = Profile(
 
     additionalOptionsBags: [],
 
-    optionalPostProcessor: nil
+    optionalPostProcessor: nil,
+
+    wasmProbability: v8WasmProbability
 )

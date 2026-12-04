@@ -131,5 +131,7 @@ let v8HoleFuzzingProfile = Profile(
 
     additionalOptionsBags: [],
 
-    optionalPostProcessor: nil
+    optionalPostProcessor: nil,
+
+    wasmProbability: v8WasmProbability
 )

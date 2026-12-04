@@ -57,8 +57,34 @@ public struct Profile {
     // An optional post-processor that is executed for every sample generated for fuzzing and can modify it.
     public let optionalPostProcessor: FuzzingPostProcessor?
 
+    // The probability with which Wasm is enabled if the profile gets to decide (see
+    // chooseWasmEnabled() below). Profiles with a probability of zero never enable Wasm on their
+    // own, it then needs to be requested explicitly.
+    // This is a `var` with a default value so that it is an optional argument of the memberwise
+    // initializer.
+    public var wasmProbability: Double = 0
+
     public var isDifferential: Bool {
         return processArgsReference != nil
+    }
+
+    /// Decides whether Wasm (code generators, program templates, corpus import) is enabled.
+    ///
+    /// - Parameters:
+    ///   - override: An explicit request to enable or disable Wasm, which always wins.
+    ///   - randomize: Whether the profile may decide randomly. If not, the result is
+    ///     deterministic: Wasm is enabled iff the profile has a non-zero Wasm probability.
+    public func chooseWasmEnabled(override: Bool?, randomize: Bool) -> Bool {
+        if let override {
+            return override
+        }
+        guard wasmProbability > 0 else {
+            return false
+        }
+        guard randomize else {
+            return true
+        }
+        return probability(wasmProbability)
     }
 }
 

@@ -181,7 +181,10 @@ let v8DumplingProfile = Profile(
 
     additionalOptionsBags: [],
 
-    optionalPostProcessor: DumplingFuzzingPostProcessor()
+    optionalPostProcessor: DumplingFuzzingPostProcessor(),
+
+    // Dumpling is incompatible with Wasm.
+    wasmProbability: 0
 )
 
 /// A post-processor for the Dumpling profile.

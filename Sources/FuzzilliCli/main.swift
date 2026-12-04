@@ -126,8 +126,12 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
             --tag=tag                    : Optional string tag associated with this instance which will be stored in the settings.json file as well as in crashing samples.
                                            This can for example be used to remember the target revision that is being fuzzed.
             --wasm                       : Enable Wasm CodeGenerators (see WasmCodeGenerators.swift).
-            --no-wasm                    : Disable Wasm CodeGenerators. This is currently the default, so the flag has no
-                                           effect yet.
+            --no-wasm                    : Disable Wasm CodeGenerators.
+                                           If neither --wasm nor --no-wasm is specified, the profile decides: profiles
+                                           without Wasm support (all non-V8 profiles and v8Dumpling) disable Wasm. The other
+                                           V8 profiles enable Wasm, except with --argumentRandomization on a standalone
+                                           instance, where Wasm is enabled with a probability of 70%. Instances participating
+                                           in distributed fuzzing over a network never decide randomly as all nodes must agree.
             --wasm-features=features     : Enable experimental Wasm features. A comma-separated list. Available: "custom-descriptors".
             --wasm-opt-path=path         : Path to the wasm-opt binary to enable Binaryen Wasm generation.
             --forDifferentialFuzzing     : Enable additional features for better support of external differential fuzzing.
@@ -222,10 +226,22 @@ let swarmTesting = args.has("--swarmTesting")
 let argumentRandomization = args.has("--argumentRandomization")
 let additionalArguments = args["--additionalArguments"] ?? ""
 let tag = args["--tag"]
-let enableWasm = args.has("--wasm")
-// Wasm is currently disabled by default, so --no-wasm has no effect yet. It is already accepted so
-// that callers can state their choice explicitly before the default changes.
-_ = args.has("--no-wasm")
+// Whether Wasm was explicitly enabled or disabled on the commandline. If not, the profile decides.
+let wasmOverride: Bool?
+switch (args.has("--wasm"), args.has("--no-wasm")) {
+case (true, true):
+    configError("Must only specify one of --wasm and --no-wasm")
+case (true, false):
+    wasmOverride = true
+case (false, true):
+    wasmOverride = false
+case (false, false):
+    wasmOverride = nil
+}
+// All nodes of a network must agree on whether Wasm is enabled, so these must not decide randomly.
+let enableWasm = profile.chooseWasmEnabled(
+    override: wasmOverride,
+    randomize: argumentRandomization && instanceType == "standalone")
 let wasmFeaturesRaw = args["--wasm-features"]?.split(separator: ",").map(String.init) ?? []
 let validWasmFeatures = ["custom-descriptors"]
 if let unknownFeature = wasmFeaturesRaw.first(where: { !validWasmFeatures.contains($0) }) {
@@ -597,6 +613,9 @@ let jsShellArguments =
     profile.processArgs(processArgsConfig)
     + additionalArguments.split(separator: ",").map(String.init)
 logger.info("Using the following arguments for the target engine: \(jsShellArguments)")
+logger.info(
+    "Wasm is \(enableWasm ? "enabled" : "disabled") (\(wasmOverride == nil ? "decided by the \(profileName!) profile" : "set on the commandline"))"
+)
 
 func makeFuzzer(with configuration: Configuration) -> Fuzzer {
     let createRunner = { (baseArgs: [String], forReferenceRunner: Bool) -> REPRL in

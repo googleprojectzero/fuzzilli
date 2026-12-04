@@ -564,5 +564,7 @@ let v8SandboxProfile = Profile(
 
     additionalOptionsBags: [],
 
-    optionalPostProcessor: SandboxFuzzingPostProcessor()
+    optionalPostProcessor: SandboxFuzzingPostProcessor(),
+
+    wasmProbability: v8WasmProbability
 )

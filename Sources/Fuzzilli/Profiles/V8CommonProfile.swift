@@ -1671,6 +1671,9 @@ public let TurbofanTierUpNotEagerInlinedCallFuzzer = turbofanTierUpCallFuzzer(
     b.v8Native.disableEagerInlining(notEagerlyInlinedFunction)
 }
 
+// The probability with which the V8 profiles enable Wasm if the decision is left to the profile.
+public let v8WasmProbability = 0.7
+
 // Configure V8 invocation arguments. `forSandbox` is used by the V8SandboxProfile. As the sandbox
 // fuzzer does not crash on regular assertions, most validation flags do not make sense in that
 // configuraiton.
