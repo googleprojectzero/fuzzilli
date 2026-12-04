@@ -277,6 +277,19 @@ private func makeIteratorFromIterableGenerator(_ name: String, _ type: ILType) -
     }
 }
 
+private func selectIterableAndConvertStrings(_ b: ProgramBuilder) -> Variable {
+    var iterable = b.randomVariable(ofType: .iterable()) ?? b.createIntArray(with: [1, 2, 3])
+    // String literals, like "foo", are typed as .iterable() but plain strings are not okay to pass
+    // to Iterator.zip. Convert them to new String("foo"). The type check is relaxed and only
+    // catches things which are surely strings.
+    if b.type(of: iterable).Is(.string) {
+        let stringConstructor = b.createNamedVariable(forBuiltin: "String")
+        b.hide(stringConstructor)
+        iterable = b.construct(stringConstructor, withArgs: [iterable])
+    }
+    return iterable
+}
+
 private func randomAsyncAndGeneratorFlags() -> (isAsync: Bool, isGenerator: Bool) {
     switch Int.random(in: 0..<20) {
     case 0: return (true, false)  // 5% async
@@ -2270,56 +2283,75 @@ public let CodeGenerators: [CodeGenerator] = [
         }
     },
 
-    CodeGenerator("IteratorZipGenerator", inputs: .one) { b, val in
-        // Create an iterable of iterables
-        let iterable: Variable
-        let topLevelIterableSize = Int.random(in: 0...10)
-        if probability(0.8) {
-            // Use Array as the top level iterable
-            let iterables = (0..<topLevelIterableSize).map { _ in
-                b.randomVariable(ofType: .iterable()) ?? val
-            }
-            iterable = b.createArray(with: iterables)
-        } else {
-            // Use Map as the top level iterable
-            let Map = b.createNamedVariable(forBuiltin: "Map")
-            // We want the created object to be used by following code generators, not the constructor
-            b.hide(Map)
-            iterable = b.construct(Map)
-            for _ in 0..<topLevelIterableSize {
-                // A Map is an iterable that yields [key, value] arrays, which are themselves iterables;
-                // so here the key and the value may be anything.
-                let key = b.randomJsVariable()
-                let value = b.randomJsVariable()
-                b.callMethod("set", on: iterable, withArgs: [key, value])
-            }
-        }
+    CodeGenerator(
+        "ArrayOfIterablesGenerator", inputs: .preferred(.iterable()),
+        produces: [.iterable(ofElementType: .iterable())]
+    ) { b, _ in
+        // The input variable is intentionally unused; declaring one just improves the probability
+        // that selectIterableAndConvertStrings will find an existing iterable.
 
+        // Potential sizes start from 1 since the empty array won't have the correct type.
+        let topLevelIterableSize = Int.random(in: 1...10)
+        let iterables = (0..<topLevelIterableSize).map { _ in
+            selectIterableAndConvertStrings(b)
+        }
+        b.createArray(with: iterables)
+    },
+
+    CodeGenerator("IteratorZipGenerator", inputs: .preferred(.iterable(ofElementType: .iterable())))
+    { b, iterable in
         let iteratorConstructor = b.createNamedVariable(forBuiltin: "Iterator")
+        b.hide(iteratorConstructor)
         let arguments =
             probability(0.5)
             ? [iterable]
-            : [iterable, b.createOptionsBag(.jsIteratorZipSettings)]
-        b.callMethod("zip", on: iteratorConstructor, withArgs: arguments)
+            : [
+                iterable,
+                b.createOptionsBag(
+                    .jsIteratorZipSettings,
+                    predefined: ["padding": selectIterableAndConvertStrings(b)]),
+            ]
+        // Always guard the call, since it's still somewhat likely that there's at least one wrong input.
+        b.callMethod("zip", on: iteratorConstructor, withArgs: arguments, guard: true)
     },
 
-    CodeGenerator("IteratorZipKeyedGenerator", inputs: .one) { b, val in
-        // Create an object whose values are iterables
+    CodeGenerator("IteratorZipKeyedGenerator", inputs: .preferred(.iterable())) { b, _ in
+        // The input variable is intentionally unused; declaring one just improves the probability
+        // that selectIterableAndConvertStrings will find an existing iterable.
+
         let topLevelIterableSize = Int.random(in: 0...10)
+
+        // Create the values before opening the object literal, since this might produce more code:
+        let iterables = (0..<topLevelIterableSize).map { _ in
+            selectIterableAndConvertStrings(b)
+        }
+
+        // Create an object whose values are iterables
+        var propertyNames: [String] = []
         let keyedIterables = b.buildObjectLiteral { obj in
-            for _ in 0..<topLevelIterableSize {
+            for iterable in iterables {
                 let propertyName = b.randomPropertyName()
-                let iterable = b.randomVariable(ofType: .iterable()) ?? val
+                propertyNames.append(propertyName)
                 obj.addProperty(propertyName, as: iterable)
             }
         }
 
         let iteratorConstructor = b.createNamedVariable(forBuiltin: "Iterator")
-        let arguments =
-            probability(0.5)
-            ? [keyedIterables]
-            : [keyedIterables, b.createOptionsBag(.jsIteratorZipSettings)]
-        b.callMethod("zipKeyed", on: iteratorConstructor, withArgs: arguments)
+        b.hide(iteratorConstructor)
+        var arguments = [keyedIterables]
+        if probability(0.5) {
+            // Iterator.zipKeyed reads the padding values by key, so the padding is an object with
+            // some of the keys of the zipped object.
+            let padding = b.buildObjectLiteral { obj in
+                for propertyName in Set(propertyNames) where probability(0.5) {
+                    obj.addProperty(propertyName, as: b.randomJsVariable())
+                }
+            }
+            arguments.append(
+                b.createOptionsBag(.jsIteratorZipSettings, predefined: ["padding": padding]))
+        }
+        // Always guard the call, since it's still somewhat likely that there's at least one wrong input.
+        b.callMethod("zipKeyed", on: iteratorConstructor, withArgs: arguments, guard: true)
     },
 
     CodeGenerator("IteratorChunkingGenerator", inputs: .one) { b, val in
