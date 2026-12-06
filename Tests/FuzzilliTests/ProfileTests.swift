@@ -27,6 +27,25 @@ import Testing
         }
     }
 
+    // The Wasm code generators and the modeled Wasm builtins use staged and experimental features.
+    // V8 rejects these without the flags below, so each profile that enables Wasm on its own
+    // must pass them.
+    @Test func testWasmProfilesPassWasmFeatureFlags() {
+        let requiredFlags = [
+            "--experimental-fuzzing", "--wasm-staging", "--wasm-js-interop", "--wasm-fast-api",
+            "--wasm-test-streaming",
+        ]
+        for name in wasmProfileNames {
+            for randomize in [false, true] {
+                let config = ProcessArgsConfig(randomize: randomize, isWasmEnabled: true)
+                let args = profiles[name]!.processArgs(config)
+                for flag in requiredFlags {
+                    #expect(args.contains(flag), "\(name) does not pass \(flag)")
+                }
+            }
+        }
+    }
+
     @Test func testWasmOverrideAlwaysWins() {
         for (_, profile) in profiles {
             for randomize in [false, true] {

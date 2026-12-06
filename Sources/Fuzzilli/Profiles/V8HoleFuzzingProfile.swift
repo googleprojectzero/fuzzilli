@@ -34,6 +34,15 @@ let v8HoleFuzzingProfile = Profile(
             "--jit-fuzzing",
             "--future",
             "--harmony",
+            // As in v8ProcessArgs(): the Wasm code generators and the modeled builtins use staged
+            // and experimental features, which V8 rejects without these flags.
+            "--experimental-fuzzing",
+            "--js-staging",
+            "--wasm-staging",
+            "--wasm-js-interop",
+            "--wasm-fast-api",
+            // For WebAssembly.compileStreaming() and WebAssembly.instantiateStreaming().
+            "--wasm-test-streaming",
         ]
         return args
     },
