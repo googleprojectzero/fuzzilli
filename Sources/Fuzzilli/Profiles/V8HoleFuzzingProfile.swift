@@ -67,15 +67,21 @@ let v8HoleFuzzingProfile = Profile(
         // Check that the fuzzilli integration is available.
         ("fuzzilli('FUZZILLI_PRINT', 'test')", .shouldSucceed),
 
-        // Check that "hard" crashes are detected.
-        ("fuzzilli('FUZZILLI_CRASH', 0)", .shouldCrash),
+        // Check that "hard" crashes are detected. This is a wild write.
         ("fuzzilli('FUZZILLI_CRASH', 7)", .shouldCrash),
 
-        // Check that DEBUG is not defined.
-        ("fuzzilli('FUZZILLI_CRASH', 8)", .shouldNotCrash),
+        // Check that DEBUG is not defined. With DEBUG, this is an IMMEDIATE_CRASH(), which the
+        // crash filter of V8 turns into a non-zero exit (see below). So the test must succeed.
+        ("fuzzilli('FUZZILLI_CRASH', 8)", .shouldSucceed),
 
-        // DCHECK and CHECK failures should be ignored.
+        // With --hole-fuzzing, V8 turns traps and CHECK failures into non-zero exits, as they are
+        // harmless with a leaked hole.
+        // This triggers an IMMEDIATE_CRASH().
+        ("fuzzilli('FUZZILLI_CRASH', 0)", .shouldNotCrash),
+        // This triggers a CHECK failure.
         ("fuzzilli('FUZZILLI_CRASH', 1)", .shouldNotCrash),
+
+        // DCHECK failures should be ignored.
         ("fuzzilli('FUZZILLI_CRASH', 2)", .shouldNotCrash),
     ],
 
