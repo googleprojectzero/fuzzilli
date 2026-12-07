@@ -43,6 +43,8 @@ public enum V8RuntimeNative: String, CaseIterable {
     case shareObject = "ShareObject"
     case simulateNewspaceFull = "SimulateNewspaceFull"
     case wasmArray = "WasmArray"
+    case wasmEnterDebugging = "WasmEnterDebugging"
+    case wasmLeaveDebugging = "WasmLeaveDebugging"
     case wasmStruct = "WasmStruct"
     case wasmTierUpFunction = "WasmTierUpFunction"
 
@@ -194,6 +196,14 @@ public struct V8NativesBuilder {
     @discardableResult
     public func wasmArray() -> Variable {
         emitWithOutput(.wasmArray)
+    }
+
+    public func wasmEnterDebugging() {
+        emit(.wasmEnterDebugging)
+    }
+
+    public func wasmLeaveDebugging() {
+        emit(.wasmLeaveDebugging)
     }
 
     @discardableResult

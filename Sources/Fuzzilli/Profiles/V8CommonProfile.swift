@@ -247,6 +247,38 @@ public let ForceWasmTurboFanCompilationGenerator = CodeGenerator(
     b.callFunction(f, withArgs: args2, guard: guardCalls)
 }
 
+public let ForceWasmDebuggingGenerator = CodeGenerator(
+    "ForceWasmDebuggingGenerator",
+    inputs: .required(.object(ofGroup: "_fuzz_WasmExports0"))
+) { b, exports in
+    guard let methodName = b.type(of: exports).randomMethod() else { return }
+    let f = b.getProperty(methodName, of: exports)
+    let signature = b.type(of: f).signature ?? Signature.forUnknownFunction
+    let guardCalls = probability(0.5)
+    let args1 = b.findOrGenerateArguments(forSignature: signature)
+    b.callFunction(f, withArgs: args1, guard: guardCalls)
+    // Occasionally tier up to TurboFan first to exercise TurboFan -> Liftoff debug tier-down
+    // in addition to Liftoff -> Liftoff debug.
+    if probability(0.5) {
+        b.v8Native.wasmTierUpFunction(f)
+    }
+    // Generate call arguments before entering debugging so argument generation cannot throw
+    // and skip the try/finally cleanup below.
+    let args2 = probability(0.5) ? args1 : b.findOrGenerateArguments(forSignature: signature)
+    b.v8Native.wasmEnterDebugging()
+    // Wrap the debugged call in try/catch/finally so Wasm traps or exceptions still leave
+    // debugging cleanly.
+    b.buildTryCatchFinally {
+        b.callFunction(f, withArgs: args2, guard: false)
+    } catchBody: { _ in
+    } finallyBody: {
+        b.v8Native.wasmLeaveDebugging()
+    }
+    // Call the function again to exercise normal recompilation after debug code removal.
+    let args3 = probability(0.5) ? args2 : b.findOrGenerateArguments(forSignature: signature)
+    b.callFunction(f, withArgs: args3, guard: guardCalls)
+}
+
 // Create a loop and force OSR in one of the iterations.
 public let ForceOsrGenerator = CodeGenerator(
     "ForceOsrGenerator",

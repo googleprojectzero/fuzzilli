@@ -84,6 +84,7 @@ let v8HoleFuzzingProfile = Profile(
         (ForceTurboFanCompilationGenerator, 15),
         (ForceMaglevCompilationGenerator, 15),
         (ForceWasmTurboFanCompilationGenerator, 5),
+        (ForceWasmDebuggingGenerator, 5),
         (CompileBaselineGenerator, 10),
         (ForceOsrGenerator, 10),
         (NeverOptimizeFunctionGenerator, 5),
