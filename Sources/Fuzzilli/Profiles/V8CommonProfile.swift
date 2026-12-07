@@ -2188,3 +2188,38 @@ public func v8RandomizedProcessArgs(config: ProcessArgsConfig, forSandbox: Bool)
 
     return args
 }
+
+// Code generators shared with identical weights across all V8 profiles.
+public let commonV8CodeGenerators: [(CodeGenerator, Int)] = [
+    (ForceJITCompilationThroughLoopGenerator, 5),
+    (ForceTurboFanCompilationGenerator, 15),
+    (ForceMaglevCompilationGenerator, 15),
+    (CompileBaselineGenerator, 10),
+    (ForceOsrGenerator, 10),
+    (NeverOptimizeFunctionGenerator, 5),
+    (DisableEagerInliningGenerator, 5),
+    (DeoptimizeFunctionGenerator, 5),
+    (DeoptimizeNowGenerator, 5),
+    (SetForceSlowPathGenerator, 5),
+    (V8DispatchTableGCIntervalGenerator, 5),
+    (V8SimulateNewspaceFullGenerator, 5),
+    (UndetectableGenerator, 1),
+    (ArrayBufferDetachGenerator, 5),
+    (V8InterceptorObjectGenerator, 5),
+    (V8AccessCheckedObjectGenerator, 5),
+    (V8SetAccessPolicyGenerator, 5),
+]
+
+// Wasm code generators shared across V8 profiles that enable Wasm fuzzing.
+public let v8WasmCodeGenerators: [(CodeGenerator, Int)] = [
+    (ForceWasmTurboFanCompilationGenerator, 5),
+    (ForceWasmDebuggingGenerator, 5),
+]
+
+// Realm code generators shared across V8 profiles that expose the d8 `Realm` builtin.
+public let v8RealmCodeGenerators: [(CodeGenerator, Int)] = [
+    (RealmEvalGenerator, 5),
+    (RealmGlobalGenerator, 5),
+    (RealmGenerator, 1),
+    (RealmCodeStringGenerator, 1),
+]

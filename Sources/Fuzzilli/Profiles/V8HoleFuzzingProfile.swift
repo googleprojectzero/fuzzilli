@@ -85,33 +85,11 @@ let v8HoleFuzzingProfile = Profile(
         ("fuzzilli('FUZZILLI_CRASH', 2)", .shouldNotCrash),
     ],
 
-    additionalCodeGenerators: [
-        (ForceJITCompilationThroughLoopGenerator, 5),
-        (ForceTurboFanCompilationGenerator, 15),
-        (ForceMaglevCompilationGenerator, 15),
-        (ForceWasmTurboFanCompilationGenerator, 5),
-        (ForceWasmDebuggingGenerator, 5),
-        (CompileBaselineGenerator, 10),
-        (ForceOsrGenerator, 10),
-        (NeverOptimizeFunctionGenerator, 5),
-        (DisableEagerInliningGenerator, 5),
-        (DeoptimizeFunctionGenerator, 5),
-        (DeoptimizeNowGenerator, 5),
-        (SetForceSlowPathGenerator, 5),
-        (V8GcGenerator, 10),
-        (V8DispatchTableGCIntervalGenerator, 5),
-        (V8SimulateNewspaceFullGenerator, 5),
-        (HoleLeakGenerator, 25),
-        (ArrayBufferDetachGenerator, 5),
-        (UndetectableGenerator, 1),
-        (V8InterceptorObjectGenerator, 5),
-        (V8AccessCheckedObjectGenerator, 5),
-        (V8SetAccessPolicyGenerator, 5),
-        (RealmEvalGenerator, 5),
-        (RealmGlobalGenerator, 5),
-        (RealmGenerator, 1),
-        (RealmCodeStringGenerator, 1),
-    ],
+    additionalCodeGenerators: commonV8CodeGenerators + v8WasmCodeGenerators + v8RealmCodeGenerators
+        + [
+            (V8GcGenerator, 10),
+            (HoleLeakGenerator, 25),
+        ],
 
     additionalProgramTemplates: WeightedList<ProgramTemplate>([]),
 
