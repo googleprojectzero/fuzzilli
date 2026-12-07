@@ -133,6 +133,7 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
                                            instance, where Wasm is enabled with a probability of 70%. Instances participating
                                            in distributed fuzzing over a network never decide randomly as all nodes must agree.
             --wasm-features=features     : Enable experimental Wasm features. A comma-separated list. Available: "custom-descriptors".
+                                           Has no effect if Wasm is disabled.
             --wasm-opt-path=path         : Path to the wasm-opt binary to enable Binaryen Wasm generation.
             --forDifferentialFuzzing     : Enable additional features for better support of external differential fuzzing.
             --bundle                     : Generate bundles containing multiple JS scripts and modules
@@ -249,7 +250,9 @@ if let unknownFeature = wasmFeaturesRaw.first(where: { !validWasmFeatures.contai
         "Unknown Wasm feature \"\(unknownFeature)\". Valid features are: \(validWasmFeatures.joined(separator: ", "))"
     )
 }
-let enableCustomDescriptors = wasmFeaturesRaw.contains("custom-descriptors")
+// The Wasm features are ignored if Wasm is disabled. Callers can so pass them also if they leave
+// the decision whether Wasm is enabled to the profile.
+let enableCustomDescriptors = enableWasm && wasmFeaturesRaw.contains("custom-descriptors")
 let wasmOptPath = args["--wasm-opt-path"]
 let generateBundle = args.has("--bundle")
 let forDifferentialFuzzing = args.has("--forDifferentialFuzzing")
@@ -616,6 +619,9 @@ logger.info("Using the following arguments for the target engine: \(jsShellArgum
 logger.info(
     "Wasm is \(enableWasm ? "enabled" : "disabled") (\(wasmOverride == nil ? "decided by the \(profileName!) profile" : "set on the commandline"))"
 )
+if !wasmFeaturesRaw.isEmpty && !enableWasm {
+    logger.info("Ignoring --wasm-features as Wasm is disabled")
+}
 
 func makeFuzzer(with configuration: Configuration) -> Fuzzer {
     let createRunner = { (baseArgs: [String], forReferenceRunner: Bool) -> REPRL in
