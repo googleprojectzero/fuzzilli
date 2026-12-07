@@ -295,6 +295,63 @@ private class SlowScriptRunner: ScriptRunner {
         }
     }
 
+    @Test func testExcludedWasmProgramsAreStoredByParent() throws {
+        let storageDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "fuzzilli_parallel_import_test_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storageDir) }
+
+        let wasmProgram = Self.baseFuzzer.sync {
+            let b = Self.baseFuzzer.makeBuilder()
+            b.buildWasmModule { m in
+                m.addWasmFunction(with: [] => [.wasmi32]) { f, _, _ in
+                    [f.consti32(42)]
+                }
+            }
+            return b.finalize()
+        }
+        let programs = makePrograms(3) + [wasmProgram]
+
+        // As configured by the CLI: Wasm is disabled and the parent and the import workers know the
+        // storage path, but only the parent has a Storage module.
+        let runner = MockScriptRunner()
+        // The Storage module writes the arguments that follow the binary to settings.json.
+        runner.processArguments = ["d8"]
+        let parent = makeMockFuzzer(
+            config: Configuration(
+                logLevel: .error, isWasmEnabled: false, storagePath: storageDir.path),
+            runner: runner, initialize: false)
+        let queue = ThreadSafeImportQueue(programs)
+        parent.sync {
+            parent.addModule(Statistics())
+            parent.addModule(Storage(for: parent, storageDir: storageDir.path))
+            parent.scheduleCorpusImport(queue, importMode: .full)
+            parent.initialize()
+        }
+
+        let importer = ParallelCorpusImporter(
+            parent: parent, importQueue: queue, importMode: .full, numWorkers: 2
+        ) { instanceId in
+            makeMockFuzzer(
+                config: Configuration(
+                    logLevel: .error, isWasmEnabled: false, storagePath: storageDir.path,
+                    instanceId: instanceId),
+                initialize: false)
+        }
+        let done = DispatchSemaphore(value: 0)
+        importer.start { done.signal() }
+        #expect(done.wait(timeout: .now() + 60) == .success)
+
+        // The Wasm program isn't imported, but the parent stores it.
+        #expect(queue.statistics.numberOfProgramsRequiringWasmButDisabled == 1)
+        parent.sync {
+            #expect(parent.corpus.size == 3)
+        }
+        let excludedDir = storageDir.appendingPathComponent(Configuration.excludedWasmDirectory)
+        let files = try FileManager.default.contentsOfDirectory(atPath: excludedDir.path)
+        #expect(
+            files.sorted() == ["program_\(wasmProgram.id).fzil", "program_\(wasmProgram.id).js"])
+    }
+
     @Test func testMergeStatesDeduplicatesPrograms() throws {
         let shared = makePrograms(2)
         let onlyFirst = makePrograms(1, firstValue: 2)

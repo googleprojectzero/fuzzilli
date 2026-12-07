@@ -533,15 +533,9 @@ public class Fuzzer {
         }
 
         if !config.isWasmEnabled && containsWasm(program) {
-            if let path = config.storagePath {
-                // Create a folder to store the excluded program if not existent, yet.
-                let dirName = "\(path)/\(Configuration.excludedWasmDirectory)"
-                try! FileManager.default.createDirectory(
-                    atPath: dirName, withIntermediateDirectories: true)
-                (modules["Storage"] as! Storage).storeProgram(
-                    program,
-                    as: "program_\(program.id).fzil", in: dirName)
-            }
+            // The Storage module stores the excluded program. Instances without it, like the
+            // workers of a parallel import, forward the event to an instance that has it.
+            dispatchEvent(events.ExcludedWasmProgramFound, data: program)
             return finish(.needsWasm)
         }
 

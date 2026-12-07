@@ -21,6 +21,7 @@ public class Storage: Module {
     private let duplicateCrashesDir: String
     private let differentialsDir: String
     private let corpusDir: String
+    private let excludedWasmDir: String
     private let statisticsDir: String
     private let stateFile: String
     private let failedDir: String
@@ -40,6 +41,7 @@ public class Storage: Module {
         self.duplicateCrashesDir = storageDir + "/crashes/duplicates"
         self.differentialsDir = storageDir + "/differentials"
         self.corpusDir = storageDir + "/corpus"
+        self.excludedWasmDir = storageDir + "/" + Configuration.excludedWasmDirectory
         self.failedDir = storageDir + "/failed"
         self.timeOutDir = storageDir + "/timeouts"
         self.statisticsDir = storageDir + "/stats"
@@ -128,6 +130,18 @@ public class Storage: Module {
         fuzzer.registerEventListener(for: fuzzer.events.InterestingProgramFound) { ev in
             let filename = "program_\(self.formatDate())_\(ev.program.id)"
             self.storeProgram(ev.program, as: filename, in: self.corpusDir)
+        }
+
+        fuzzer.registerEventListener(for: fuzzer.events.ExcludedWasmProgramFound) { program in
+            // The directory is only created once a program is excluded.
+            do {
+                try FileManager.default.createDirectory(
+                    atPath: self.excludedWasmDir, withIntermediateDirectories: true)
+            } catch {
+                self.logger.error("Failed to create \(self.excludedWasmDir): \(error)")
+                return
+            }
+            self.storeProgram(program, as: "program_\(program.id)", in: self.excludedWasmDir)
         }
 
         if fuzzer.config.enableDiagnostics {
