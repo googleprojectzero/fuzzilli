@@ -17,6 +17,10 @@ public let v8Profile = Profile(
         v8ProcessArgs(config: config, forSandbox: false)
     },
 
+    randomizedProcessArgs: { config in
+        v8RandomizedProcessArgs(config: config, forSandbox: false)
+    },
+
     processArgsReference: nil,
 
     // We typically fuzz without any sanitizer instrumentation, but if any sanitizers are active, "abort_on_error=1" must probably be set so that sanitizer errors can be detected.

@@ -28,8 +28,8 @@ private let GcGenerator = CodeGenerator("GcGenerator") { b in
 }
 
 let spidermonkeyProfile = Profile(
-    processArgs: { config in
-        var args = [
+    processArgs: { _ in
+        return [
             "--baseline-warmup-threshold=10",
             "--ion-warmup-threshold=100",
             "--ion-check-range-analysis",
@@ -38,8 +38,10 @@ let spidermonkeyProfile = Profile(
             "--disable-oom-functions",
             "--reprl",
         ]
+    },
 
-        guard config.randomize else { return args }
+    randomizedProcessArgs: { _ in
+        var args = [String]()
 
         args.append("--small-function-length=\(1<<Int.random(in: 7...12))")
         args.append("--inlining-entry-threshold=\(1<<Int.random(in: 2...10))")

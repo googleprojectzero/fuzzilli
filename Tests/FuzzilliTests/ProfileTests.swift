@@ -36,11 +36,45 @@ import Testing
             "--wasm-test-streaming",
         ]
         for name in wasmProfileNames {
-            for randomize in [false, true] {
-                let config = ProcessArgsConfig(randomize: randomize, isWasmEnabled: true)
-                let args = profiles[name]!.processArgs(config)
-                for flag in requiredFlags {
-                    #expect(args.contains(flag), "\(name) does not pass \(flag)")
+            let args = profiles[name]!.processArgs(ProcessArgsConfig(isWasmEnabled: true))
+            for flag in requiredFlags {
+                #expect(args.contains(flag), "\(name) does not pass \(flag)")
+            }
+        }
+    }
+
+    private var processArgsConfigs: [ProcessArgsConfig] {
+        return [false, true].flatMap { isWasmEnabled in
+            [false, true].map { enableCustomDescriptors in
+                ProcessArgsConfig(
+                    isWasmEnabled: isWasmEnabled, enableCustomDescriptors: enableCustomDescriptors)
+            }
+        }
+    }
+
+    // Only randomizedProcessArgs may depend on random choices.
+    @Test func testProcessArgsAreFixed() {
+        for (name, profile) in profiles {
+            for config in processArgsConfigs {
+                let args = profile.processArgs(config)
+                for _ in 0..<20 {
+                    #expect(profile.processArgs(config) == args, "\(name)")
+                }
+            }
+        }
+    }
+
+    @Test func testRandomizedProcessArgs() {
+        // The profiles with argument randomization. All others have no randomized arguments.
+        let randomizingProfileNames: Set = ["v8", "v8Sandbox", "jsc", "spidermonkey"]
+        for (name, profile) in profiles {
+            for config in processArgsConfigs {
+                let argsOfRuns = (0..<20).map { _ in profile.randomizedProcessArgs(config) }
+                if randomizingProfileNames.contains(name) {
+                    #expect(argsOfRuns.allSatisfy { !$0.isEmpty }, "\(name)")
+                    #expect(Set(argsOfRuns).count > 1, "\(name)")
+                } else {
+                    #expect(argsOfRuns.allSatisfy { $0.isEmpty }, "\(name)")
                 }
             }
         }

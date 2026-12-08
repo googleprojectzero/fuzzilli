@@ -1706,9 +1706,7 @@ public let TurbofanTierUpNotEagerInlinedCallFuzzer = turbofanTierUpCallFuzzer(
 // The probability with which the V8 profiles enable Wasm if the decision is left to the profile.
 public let v8WasmProbability = 0.7
 
-// Configure V8 invocation arguments. `forSandbox` is used by the V8SandboxProfile. As the sandbox
-// fuzzer does not crash on regular assertions, most validation flags do not make sense in that
-// configuraiton.
+// The fixed V8 invocation arguments. `forSandbox` is used by the V8SandboxProfile.
 public func v8ProcessArgs(config: ProcessArgsConfig, forSandbox: Bool) -> [String] {
     var args = [
         "--expose-gc",
@@ -1731,7 +1729,14 @@ public func v8ProcessArgs(config: ProcessArgsConfig, forSandbox: Bool) -> [Strin
         args.append("--disable-in-process-stack-traces")
     }
 
-    guard config.randomize else { return args }
+    return args
+}
+
+// The V8 invocation arguments that are chosen randomly with argument randomization, in addition to
+// the fixed ones above. `forSandbox` is used by the V8SandboxProfile. As the sandbox fuzzer does
+// not crash on regular assertions, most validation flags do not make sense in that configuraiton.
+public func v8RandomizedProcessArgs(config: ProcessArgsConfig, forSandbox: Bool) -> [String] {
+    var args = [String]()
 
     func chooseBooleanFlagRandomly(_ flag: String) {
         assert(!flag.starts(with: "--"))

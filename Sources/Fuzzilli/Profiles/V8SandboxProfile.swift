@@ -113,6 +113,10 @@ let v8SandboxProfile = Profile(
         v8ProcessArgs(config: config, forSandbox: true)
     },
 
+    randomizedProcessArgs: { config in
+        v8RandomizedProcessArgs(config: config, forSandbox: true)
+    },
+
     processArgsReference: nil,
 
     // ASan options.

@@ -13,23 +13,27 @@
 // limitations under the License.
 
 public struct ProcessArgsConfig {
-    public let randomize: Bool
     public let isWasmEnabled: Bool
     public let enableCustomDescriptors: Bool
 
     public init(
-        randomize: Bool = false,
         isWasmEnabled: Bool = false,
         enableCustomDescriptors: Bool = false
     ) {
-        self.randomize = randomize
         self.isWasmEnabled = isWasmEnabled
         self.enableCustomDescriptors = enableCustomDescriptors
     }
 }
 
 public struct Profile {
+    // The fixed arguments for the target engine. These must not depend on random choices: the
+    // same config always gives the same arguments.
     public let processArgs: (_ config: ProcessArgsConfig) -> [String]
+    // The arguments that are chosen randomly with argument randomization. They are passed after
+    // the fixed arguments above, and only these may depend on random choices.
+    // This is a `var` with a default value so that it is an optional argument of the memberwise
+    // initializer.
+    public var randomizedProcessArgs: (_ config: ProcessArgsConfig) -> [String] = { _ in [] }
     // if not nil, then this is profile for differential fuzzing
     public let processArgsReference: [String]?
     public let processEnv: [String: String]

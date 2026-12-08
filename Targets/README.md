@@ -60,7 +60,8 @@ Once a profile has been made, it also needs to be added to the list in [Profile.
 
 ### Profile Fields
 
-- `processArgs`: Command line arguments to call the Javascript engine with
+- `processArgs`: Fixed command line arguments to call the Javascript engine with
+- `randomizedProcessArgs`: Optional. Additional command line arguments that are chosen randomly with `--argumentRandomization`
 - `processEnv`: Environment variables to set when calling the Javascript engine
 - `maxExecsBeforeRespawn`: How many samples to execute in the same target process (via REPRL) before starting a fresh process
 - `timeout`: The timeout in milliseconds after which to terminate the target process
