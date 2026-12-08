@@ -7482,10 +7482,12 @@ public class ProgramBuilder {
                     if let descriptor = desc.descriptor {
                         assert(descriptor.typeGroupIndex == desc.typeGroupIndex)
                         assert((descriptor as? WasmStructTypeDescription)?.describes === desc)
+                        assert(descriptor.isFinal == desc.isFinal)
                     }
                     if let describes = desc.describes {
                         assert(describes.typeGroupIndex == desc.typeGroupIndex)
                         assert((describes as? WasmStructTypeDescription)?.descriptor === desc)
+                        assert(describes.isFinal == desc.isFinal)
                     }
 
                     // Descriptors of descriptors are not allowed by the spec.
@@ -8023,6 +8025,7 @@ public class ProgramBuilder {
         }
 
         if let describes {
+            assert(self.type(of: describes).wasmTypeDefinition?.description?.isFinal == isFinal)
             inputs.append(describes)
         }
 

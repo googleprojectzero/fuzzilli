@@ -3272,6 +3272,7 @@ private let wasmArrayTypeGenerator = {
     }
 }
 
+// Custom descriptors structs are handled by WasmCustomDescriptorsStructTypesGenerator.
 private let wasmStructTypeGenerator = {
     GeneratorStub(
         "WasmStructTypeGenerator",
@@ -3290,8 +3291,7 @@ private let wasmStructTypeGenerator = {
                     as? WasmStructTypeDescription
                 {
                     return !desc.hasUnresolvedSelfReferences() && !desc.isFinal
-                        && (desc.describes == nil || !desc.describes!.isFinal)
-                        && (desc.descriptor == nil || !desc.descriptor!.isFinal)
+                        && desc.describes == nil && desc.descriptor == nil
                 }
                 return false
             })
@@ -3345,15 +3345,37 @@ private let wasmCustomDescriptorsStructTypesGenerator = {
             .init(.wasmTypeDef(), .IsWasmStruct),  // The descriptor struct
         ]
     ) { b in
-        let finality = probability(0.25)
+        let isFinal = probability(0.25)
+        if probability(0.25),
+            let superType = b.findVariable(satisfying: {
+                if let desc = b.type(of: $0).wasmTypeDefinition?.description
+                    as? WasmStructTypeDescription,
+                    let descriptor = desc.descriptor
+                {
+                    assert(desc.isFinal == descriptor.isFinal)
+                    return !desc.hasUnresolvedSelfReferences() && !desc.isFinal
+                }
+                return false
+            })
+        {
+            b.generateSubtype(for: superType, isFinal: isFinal)
+            return
+        }
+
         let (fieldsA, indexTypesA) = b.generateRandomWasmStructFields()
         let typeA = b.wasmDefineStructType(
-            fields: fieldsA, indexTypes: indexTypesA, isFinal: finality
+            fields: fieldsA, indexTypes: indexTypesA, isFinal: isFinal
         )
 
-        let (fieldsB, indexTypesB) = b.generateRandomWasmStructFields()
+        var (fieldsB, indexTypesB) = b.generateRandomWasmStructFields()
+        if probability(0.5) {
+            // For JS prototype interop ([[GetPrototypeOf]]), a descriptor struct's first field
+            // must be an immutable externref.
+            fieldsB.insert(
+                WasmStructTypeDescription.Field(type: .wasmExternRef(), mutability: false), at: 0)
+        }
         _ = b.wasmDefineStructType(
-            fields: fieldsB, indexTypes: indexTypesB, isFinal: finality, describes: typeA)
+            fields: fieldsB, indexTypes: indexTypesB, isFinal: isFinal, describes: typeA)
     }
 }
 
