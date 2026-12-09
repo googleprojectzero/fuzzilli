@@ -1739,6 +1739,14 @@ public class ProgramBuilder {
 
     /// Adopts an instruction from the program that is currently configured for adoption into the program being constructed.
     public func adopt(_ instr: Instruction) {
+        // Honor a preferred start function registered while mutating an adopted Wasm module.
+        if instr.op is EndWasmModule, let startFunction = activeWasmModule?.preferredStartFunction {
+            internalAppend(
+                Instruction(
+                    EndWasmModule(hasStartFunction: true),
+                    inouts: [startFunction] + adopt(instr.outputs)))
+            return
+        }
         var op = instr.op
         if hasVisibleClassDefinition {
             op = handleClassInstructionAdoption(op)
@@ -6320,11 +6328,7 @@ public class ProgramBuilder {
         /// hold JS objects (see `WasmGlobalGenerator`), e.g. prototypes for custom descriptors.
         /// Prefer over findOrGenerateWasmVar(.wasmExternRef()) to avoid null/i31/JSString values.
         public func loadRandomExternRefGlobal() -> Variable? {
-            b.findVariable {
-                let t = self.b.type(of: $0)
-                return t.Is(.object(ofGroup: "WasmGlobal"))
-                    && t.wasmGlobalType?.valueType == .wasmExternRef()
-            }.map(wasmLoadGlobal)
+            b.findExternRefWasmGlobal().map(wasmLoadGlobal)
         }
 
         public func generateRandomWasmVar(ofType type: ILType, allowNonNullRefs: Bool = true)
@@ -6976,6 +6980,8 @@ public class ProgramBuilder {
 
         private var moduleVariable: Variable?
 
+        public private(set) var preferredStartFunction: Variable?
+
         public func getExportedMethod(at index: Int) -> String {
             return methods[index]
         }
@@ -6992,11 +6998,18 @@ public class ProgramBuilder {
             moduleVariable = variable
         }
 
+        public func setPreferredStartFunction(_ function: Variable) {
+            assert(b.type(of: function).isWasmFunctionDef)
+            assert(b.type(of: function).wasmFunctionDefSignature == ([] => []))
+            preferredStartFunction = function
+        }
+
         fileprivate init(in b: ProgramBuilder) {
             assert(b.context.contains(.wasm))
             self.b = b
             self.methods = [String]()
             self.moduleVariable = nil
+            self.preferredStartFunction = nil
             self.functions = []
             self.blockSignatures = Stack()
         }
@@ -7488,6 +7501,16 @@ public class ProgramBuilder {
         }
     }
 
+    /// Returns a random `externref` WasmGlobal in scope, optionally excluding already-used ones.
+    public func findExternRefWasmGlobal(excluding excluded: Set<Variable> = []) -> Variable? {
+        findVariable {
+            guard !excluded.contains($0) else { return false }
+            let t = self.type(of: $0)
+            return t.Is(.object(ofGroup: "WasmGlobal"))
+                && t.wasmGlobalType?.valueType == .wasmExternRef()
+        }
+    }
+
     public func randomWasmStartFunction() -> Variable? {
         return findVariable(satisfying: {
             let type = self.type(of: $0)
@@ -7511,8 +7534,8 @@ public class ProgramBuilder {
         body(module)
 
         let startFunction =
-            (possiblyWithStartFunction && Bool.random())
-            ? randomWasmStartFunction() : nil
+            module.preferredStartFunction
+            ?? ((possiblyWithStartFunction && Bool.random()) ? randomWasmStartFunction() : nil)
 
         if let startFunction {
             emit(EndWasmModule(hasStartFunction: true), withInputs: [startFunction])

@@ -238,7 +238,9 @@ public let WasmCodeGenerators: [CodeGenerator] = [
                     }
                 }
 
-                let startFunction = Bool.random() ? nil : b.randomWasmStartFunction()
+                let startFunction =
+                    module.preferredStartFunction
+                    ?? (Bool.random() ? nil : b.randomWasmStartFunction())
 
                 if let startFunction {
                     b.emit(EndWasmModule(hasStartFunction: true), withInputs: [startFunction])
@@ -3408,10 +3410,11 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         }
     },
 
-    // TODO(bettscheider): Move to .wasm, emit a start function, use segments instead of consti32s.
+    // TODO(bettscheider): Use externref element segments + lifter stack elision to hit V8
+    // Liftoff's PrototypeSetupSequenceDetector fast path.
     CodeGenerator(
         "WasmJSPrototypesConfigureAllGenerator",
-        inContext: .single(.wasmFunction),
+        inContext: .single(.wasm),
         inputs: .requiredComplex(
             .init(.wasmTypeDef(), .IsWasmCanonicalExternRefArray),
             .init(.wasmTypeDef(), .IsWasmCanonicalFuncRefArray),
@@ -3419,14 +3422,7 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
             // Guarantees at least one function to install as a constructor or method.
             .init(.wasmFunctionDef()))
     ) { b, prototypesArrayType, functionsArrayType, dataArrayType, _ in
-        let function = b.currentWasmModule.currentWasmFunction
-
-        func randomExternRef() -> Variable {
-            if probability(0.75), let externRef = function.loadRandomExternRefGlobal() {
-                return externRef
-            }
-            return function.findOrGenerateWasmVar(ofType: .wasmExternRef())
-        }
+        let module = b.currentWasmModule
 
         // Prefer the custom names, which JS code expects on described structs (see
         // ProgramBuilder.mapWasmToJsType): method names for methods, property names for accessors
@@ -3479,11 +3475,24 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         }
 
         let numProtos = Int.random(in: 0...3)
+        // Prefer distinct externref WasmGlobals so prototypes don't alias each other.
+        var chosenGlobals = Set<Variable>()
+        var protoGlobals: [Variable?] = []
+        for _ in 0..<numProtos {
+            if probability(0.75),
+                let global = b.findExternRefWasmGlobal(excluding: chosenGlobals)
+                    ?? b.findExternRefWasmGlobal()
+            {
+                chosenGlobals.insert(global)
+                protoGlobals.append(global)
+            } else {
+                protoGlobals.append(nil)
+            }
+        }
+
         var protoConfigs: [WasmPrototypeConfiguration.ProtoConfig] = []
-        var protoVars: [Variable] = []
 
         for protoIdx in 0..<numProtos {
-            protoVars.append(randomExternRef())
             let ctor: WasmPrototypeConfiguration.ConstructorConfig? =
                 probability(0.5)
                 ? .init(
@@ -3491,8 +3500,15 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
                     staticMethods: randomMethods(maxCount: 2))
                 : nil
             let methods = randomMethods(maxCount: 3)
+            // Avoid self-parenting cycles (Object.setPrototypeOf(P, P) throws TypeError and aborts
+            // module instantiation); mutators can still trigger cycles by aliasing inputs.
+            let distinctParents = (0..<protoIdx).filter {
+                protoGlobals[protoIdx] != nil && protoGlobals[$0] != nil
+                    && protoGlobals[$0] != protoGlobals[protoIdx]
+            }
             let parentIdx: Int32 =
-                (protoIdx > 0 && probability(0.5)) ? Int32.random(in: 0..<Int32(protoIdx)) : -1
+                (!distinctParents.isEmpty && probability(0.5))
+                ? Int32(distinctParents.randomElement()!) : -1
             protoConfigs.append(
                 .init(constructor: ctor, methods: methods, parentIndex: parentIdx))
         }
@@ -3500,32 +3516,47 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         let config = WasmPrototypeConfiguration(prototypes: protoConfigs)
         // configureAll consumes the functions in this order: per prototype, the constructor and its
         // static methods (which don't get a receiver), then the instance methods and accessors.
-        var funcVars: [Variable] = []
+        var funcDefs: [Variable] = []
         for proto in protoConfigs {
             if let ctor = proto.constructor {
                 for _ in 0...ctor.staticMethods.count {
-                    funcVars.append(function.wasmRefFunc(randomFunction(receivesStruct: false)))
+                    funcDefs.append(randomFunction(receivesStruct: false))
                 }
             }
             for _ in proto.methods {
-                funcVars.append(function.wasmRefFunc(randomFunction(receivesStruct: true)))
+                funcDefs.append(randomFunction(receivesStruct: true))
             }
         }
-        assert(funcVars.count == config.totalFunctionCount)
+        assert(funcDefs.count == config.totalFunctionCount)
 
-        let prototypesArray = function.wasmArrayNewFixed(
-            arrayType: prototypesArrayType, elements: protoVars)
-        let functionsArray = function.wasmArrayNewFixed(
-            arrayType: functionsArrayType, elements: funcVars)
-
+        let functionsSegment = module.addElementSegment(elements: funcDefs)
         let configBytes = config.encode()
-        let byteVars = configBytes.map { function.consti32(Int32(Int8(bitPattern: $0))) }
-        let dataArray = function.wasmArrayNewFixed(arrayType: dataArrayType, elements: byteVars)
+        let dataSegment = module.addDataSegment(segment: configBytes)
 
-        let constructors = randomExternRef()
-        function.wasmJSPrototypesConfigureAll(
-            prototypes: prototypesArray, functions: functionsArray,
-            data: dataArray, constructors: constructors)
+        let startFunction = module.addWasmFunction(with: [] => []) { function, _, _ in
+            let protoVars = protoGlobals.map { global in
+                if let global {
+                    return function.wasmLoadGlobal(globalVariable: global)
+                }
+                return function.findOrGenerateWasmVar(ofType: .wasmExternRef())
+            }
+            let prototypesArray = function.wasmArrayNewFixed(
+                arrayType: prototypesArrayType, elements: protoVars)
+            let functionsArray = function.wasmArrayNewElem(
+                arrayType: functionsArrayType, elementSegment: functionsSegment,
+                offset: function.consti32(0), size: function.consti32(Int32(funcDefs.count)))
+            let dataArray = function.wasmArrayNewData(
+                arrayType: dataArrayType, dataSegment: dataSegment,
+                offset: function.consti32(0), size: function.consti32(Int32(configBytes.count)))
+            let constructors =
+                (probability(0.75) ? function.loadRandomExternRefGlobal() : nil)
+                ?? function.findOrGenerateWasmVar(ofType: .wasmExternRef())
+            function.wasmJSPrototypesConfigureAll(
+                prototypes: prototypesArray, functions: functionsArray,
+                data: dataArray, constructors: constructors)
+            return []
+        }
+        module.setPreferredStartFunction(startFunction)
     },
 
     CodeGenerator(

@@ -1008,9 +1008,13 @@ public class FuzzILLifter: Lifter {
             w.emit("BeginWasmModule")
             w.increaseIndentionLevel()
 
-        case .endWasmModule:
+        case .endWasmModule(let op):
             w.decreaseIndentionLevel()
-            w.emit("\(output()) <- EndWasmModule")
+            if op.hasStartFunction {
+                w.emit("\(output()) <- EndWasmModule \(input(0))")
+            } else {
+                w.emit("\(output()) <- EndWasmModule")
+            }
 
         case .createWasmGlobal(let op):
             let isMutable = op.isMutable ? ", mutable" : ""
