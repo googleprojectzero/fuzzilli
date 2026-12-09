@@ -170,6 +170,14 @@ public let V8SimulateNewspaceFullGenerator = CodeGenerator("SimulateNewspaceFull
     b.v8Native.simulateNewspaceFull()
 }
 
+// Schedules a full GC on the next stack check interrupt, exercising safepoint and
+// GC-during-stack-check paths (including OSR and Wasm stack checks) unreachable via synchronous
+// `gc()` calls.
+public let V8ScheduleGcInStackCheckGenerator = CodeGenerator("ScheduleGcInStackCheckGenerator") {
+    b in
+    b.v8Native.scheduleGCInStackCheck()
+}
+
 public let ForceJITCompilationThroughLoopGenerator = CodeGenerator(
     "ForceJITCompilationThroughLoopGenerator", inputs: .required(.function())
 ) { b, f in
@@ -232,31 +240,42 @@ public let ForceMaglevCompilationGenerator = forceCompilationGenerator(
     "ForceMaglevCompilationGenerator"
 ) { $0.optimizeMaglevOnNextCall($1) }
 
-public let ForceWasmTurboFanCompilationGenerator = CodeGenerator(
-    "ForceWasmTurboFanCompilationGenerator",
-    inputs: .required(.object(ofGroup: "_fuzz_WasmExports0"))
-) { b, exports in
-    guard let methodName = b.type(of: exports).randomMethod() else { return }
-    let f = b.getProperty(methodName, of: exports)
-    let signature = b.type(of: f).signature ?? Signature.forUnknownFunction
-    let guardCalls = probability(0.5)
-    let args1 = b.findOrGenerateArguments(forSignature: signature)
-    b.callFunction(f, withArgs: args1, guard: guardCalls)
+// Builds a CodeGenerator that selects a random exported Wasm function from a `_fuzz_WasmExports0`
+// object, calls it once with generated arguments to ensure it is compiled, and then invokes `body`
+// with `(b, f, signature, initialArgs, guardCalls)`.
+private func wasmExportFunctionGenerator(
+    _ generatorName: String,
+    body:
+        @escaping (
+            _ b: ProgramBuilder, _ f: Variable, _ signature: Signature, _ initialArgs: [Variable],
+            _ guardCalls: Bool
+        ) -> Void
+) -> CodeGenerator {
+    return CodeGenerator(
+        generatorName,
+        inputs: .required(.object(ofGroup: "_fuzz_WasmExports0"))
+    ) { b, exports in
+        guard let methodName = b.type(of: exports).randomMethod() else { return }
+        let f = b.getProperty(methodName, of: exports)
+        let signature = b.type(of: f).signature ?? Signature.forUnknownFunction
+        let guardCalls = probability(0.5)
+        let initialArgs = b.findOrGenerateArguments(forSignature: signature)
+        b.callFunction(f, withArgs: initialArgs, guard: guardCalls)
+        body(b, f, signature, initialArgs, guardCalls)
+    }
+}
+
+public let ForceWasmTurboFanCompilationGenerator = wasmExportFunctionGenerator(
+    "ForceWasmTurboFanCompilationGenerator"
+) { b, f, signature, args1, guardCalls in
     b.v8Native.wasmTierUpFunction(f)
     let args2 = probability(0.5) ? args1 : b.findOrGenerateArguments(forSignature: signature)
     b.callFunction(f, withArgs: args2, guard: guardCalls)
 }
 
-public let ForceWasmDebuggingGenerator = CodeGenerator(
-    "ForceWasmDebuggingGenerator",
-    inputs: .required(.object(ofGroup: "_fuzz_WasmExports0"))
-) { b, exports in
-    guard let methodName = b.type(of: exports).randomMethod() else { return }
-    let f = b.getProperty(methodName, of: exports)
-    let signature = b.type(of: f).signature ?? Signature.forUnknownFunction
-    let guardCalls = probability(0.5)
-    let args1 = b.findOrGenerateArguments(forSignature: signature)
-    b.callFunction(f, withArgs: args1, guard: guardCalls)
+public let ForceWasmDebuggingGenerator = wasmExportFunctionGenerator(
+    "ForceWasmDebuggingGenerator"
+) { b, f, signature, args1, guardCalls in
     // Occasionally tier up to TurboFan first to exercise TurboFan -> Liftoff debug tier-down
     // in addition to Liftoff -> Liftoff debug.
     if probability(0.5) {
@@ -274,9 +293,34 @@ public let ForceWasmDebuggingGenerator = CodeGenerator(
     } finallyBody: {
         b.v8Native.wasmLeaveDebugging()
     }
+    if probability(0.5) {
+        // Exercise Wasm code GC on the freshly discarded debug code.
+        b.v8Native.wasmTriggerCodeGC()
+    }
     // Call the function again to exercise normal recompilation after debug code removal.
     let args3 = probability(0.5) ? args2 : b.findOrGenerateArguments(forSignature: signature)
     b.callFunction(f, withArgs: args3, guard: guardCalls)
+}
+
+public let WasmFlushAndCodeGcGenerator = wasmExportFunctionGenerator(
+    "WasmFlushAndCodeGcGenerator"
+) { b, f, signature, args1, guardCalls in
+    withEqualProbability(
+        {
+            b.v8Native.flushLiftoffCode()
+        },
+        {
+            b.v8Native.wasmTriggerCodeGC()
+        },
+        {
+            b.v8Native.flushLiftoffCode()
+            b.v8Native.wasmTriggerCodeGC()
+        }
+    )
+    // Call the function again to force lazy recompilation and stress jump-table / Wasm code-GC
+    // integrity.
+    let args2 = probability(0.5) ? args1 : b.findOrGenerateArguments(forSignature: signature)
+    b.callFunction(f, withArgs: args2, guard: guardCalls)
 }
 
 // Create a loop and force OSR in one of the iterations.
@@ -2203,6 +2247,7 @@ public let commonV8CodeGenerators: [(CodeGenerator, Int)] = [
     (SetForceSlowPathGenerator, 5),
     (V8DispatchTableGCIntervalGenerator, 5),
     (V8SimulateNewspaceFullGenerator, 5),
+    (V8ScheduleGcInStackCheckGenerator, 5),
     (UndetectableGenerator, 1),
     (ArrayBufferDetachGenerator, 5),
     (V8InterceptorObjectGenerator, 5),
@@ -2214,6 +2259,7 @@ public let commonV8CodeGenerators: [(CodeGenerator, Int)] = [
 public let v8WasmCodeGenerators: [(CodeGenerator, Int)] = [
     (ForceWasmTurboFanCompilationGenerator, 5),
     (ForceWasmDebuggingGenerator, 5),
+    (WasmFlushAndCodeGcGenerator, 5),
 ]
 
 // Realm code generators shared across V8 profiles that expose the d8 `Realm` builtin.

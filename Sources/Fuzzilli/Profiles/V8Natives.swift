@@ -26,6 +26,7 @@ public enum V8RuntimeNative: String, CaseIterable {
     case deoptimizeNow = "DeoptimizeNow"
     case inlineDeoptimizeNow = "_DeoptimizeNow"
     case disableEagerInlining = "DisableEagerInlining"
+    case flushLiftoffCode = "FlushLiftoffCode"
     case getHoleNaN = "GetHoleNaN"
     case getUndefinedNaN = "GetUndefinedNaN"
     case getUndetectable = "GetUndetectable"
@@ -37,6 +38,7 @@ public enum V8RuntimeNative: String, CaseIterable {
     case optimizeMaglevOnNextCall = "OptimizeMaglevOnNextCall"
     case optimizeOsr = "OptimizeOsr"
     case prepareFunctionForOptimization = "PrepareFunctionForOptimization"
+    case scheduleGCInStackCheck = "ScheduleGCInStackCheck"
     case setAllocationTimeout = "SetAllocationTimeout"
     case setDispatchTableGCInterval = "SetDispatchTableGCInterval"
     case setForceSlowPath = "SetForceSlowPath"
@@ -47,6 +49,7 @@ public enum V8RuntimeNative: String, CaseIterable {
     case wasmLeaveDebugging = "WasmLeaveDebugging"
     case wasmStruct = "WasmStruct"
     case wasmTierUpFunction = "WasmTierUpFunction"
+    case wasmTriggerCodeGC = "WasmTriggerCodeGC"
 
     /// Additional `d8` flag required for this native to be enabled under `--fuzzing`, if any.
     public var requiredFlag: String? {
@@ -124,6 +127,10 @@ public struct V8NativesBuilder {
         emit(.disableEagerInlining, args: [f])
     }
 
+    public func flushLiftoffCode() {
+        emit(.flushLiftoffCode)
+    }
+
     @discardableResult
     public func getHoleNaN() -> Variable {
         emitWithOutput(.getHoleNaN)
@@ -172,6 +179,10 @@ public struct V8NativesBuilder {
         emit(.prepareFunctionForOptimization, args: [f])
     }
 
+    public func scheduleGCInStackCheck() {
+        emit(.scheduleGCInStackCheck)
+    }
+
     public func setAllocationTimeout(_ interval: Variable, _ timeout: Variable) {
         emit(.setAllocationTimeout, args: [interval, timeout])
     }
@@ -213,6 +224,10 @@ public struct V8NativesBuilder {
 
     public func wasmTierUpFunction(_ f: Variable) {
         emit(.wasmTierUpFunction, args: [f])
+    }
+
+    public func wasmTriggerCodeGC() {
+        emit(.wasmTriggerCodeGC)
     }
 }
 
