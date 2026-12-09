@@ -2247,12 +2247,18 @@ public let commonV8CodeGenerators: [(CodeGenerator, Int)] = [
     (SetForceSlowPathGenerator, 5),
     (V8DispatchTableGCIntervalGenerator, 5),
     (V8SimulateNewspaceFullGenerator, 5),
+    (V8GcGenerator, 10),
+    (V8MajorGcGenerator, 5),
     (V8ScheduleGcInStackCheckGenerator, 5),
     (UndetectableGenerator, 1),
     (ArrayBufferDetachGenerator, 5),
     (V8InterceptorObjectGenerator, 5),
     (V8AccessCheckedObjectGenerator, 5),
     (V8SetAccessPolicyGenerator, 5),
+    (WasmStructGenerator, 10),
+    (WasmArrayGenerator, 10),
+    (HeapNumberGenerator, 5),
+    (StringShapeGenerator, 5),
 ]
 
 // Wasm code generators shared across V8 profiles that enable Wasm fuzzing.

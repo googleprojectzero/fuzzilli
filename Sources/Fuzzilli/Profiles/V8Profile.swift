@@ -62,17 +62,10 @@ public let v8Profile = Profile(
     additionalCodeGenerators: commonV8CodeGenerators + v8WasmCodeGenerators + v8RealmCodeGenerators
         + [
             (WorkerGenerator, 10),
-            (V8GcGenerator, 5),
             (V8AllocationTimeoutGenerator, 5),
-            (V8MajorGcGenerator, 5),
-
-            (WasmStructGenerator, 15),
-            (WasmArrayGenerator, 15),
             (SharedObjectGenerator, 5),
             (HoleNanGenerator, 5),
             (UndefinedNanGenerator, 5),
-            (StringShapeGenerator, 5),
-            (HeapNumberGenerator, 5),
         ],
 
     additionalProgramTemplates: WeightedList<ProgramTemplate>([

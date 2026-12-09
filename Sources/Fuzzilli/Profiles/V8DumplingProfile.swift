@@ -121,9 +121,7 @@ let v8DumplingProfile = Profile(
 
     ],
 
-    additionalCodeGenerators: commonV8CodeGenerators + [
-        (V8GcGenerator, 10)
-    ],
+    additionalCodeGenerators: commonV8CodeGenerators,
 
     additionalProgramTemplates: WeightedList<ProgramTemplate>([
         (MapTransitionFuzzer, 1),

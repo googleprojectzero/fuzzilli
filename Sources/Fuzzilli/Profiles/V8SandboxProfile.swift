@@ -98,7 +98,10 @@ private struct SandboxFuzzingPostProcessor: FuzzingPostProcessor {
             for instr in program.code {
                 b.adopt(instr)
 
-                if b.context.contains(.javascript) && probability(0.1) {
+                // The corruption helpers in codeSuffix are only defined in the main global scope.
+                if b.context.contains(.javascript) && !b.isInsideSeparateGlobalScope
+                    && probability(0.1)
+                {
                     corruptSomething()
                 }
             }
@@ -509,15 +512,12 @@ let v8SandboxProfile = Profile(
         ("fuzzilli('FUZZILLI_CRASH', 10)", .shouldNotCrash),
     ],
 
-    additionalCodeGenerators: commonV8CodeGenerators + v8WasmCodeGenerators + [
-        (V8GcGenerator, 10),
-        (WasmStructGenerator, 5),
-        (WasmArrayGenerator, 5),
-        (SharedObjectGenerator, 5),
-        (HoleNanGenerator, 5),
-        (UndefinedNanGenerator, 5),
-        (StringShapeGenerator, 5),
-    ],
+    additionalCodeGenerators: commonV8CodeGenerators + v8WasmCodeGenerators + v8RealmCodeGenerators
+        + [
+            (SharedObjectGenerator, 5),
+            (HoleNanGenerator, 5),
+            (UndefinedNanGenerator, 5),
+        ],
 
     additionalProgramTemplates: WeightedList<ProgramTemplate>([]),
 
@@ -529,6 +529,7 @@ let v8SandboxProfile = Profile(
         "gc": .function([.opt(gcOptions.instanceType)] => (.undefined | .jsPromise())),
         "d8": .jsD8,
         "Worker": .jsWorkerConstructor,
+        "Realm": .jsD8Realm,
         // via --expose-externalize-string:
         "externalizeString": .function([.plain(.jsString)] => .undefined),
         "isOneByteString": .function([.plain(.jsString)] => .boolean),
@@ -542,8 +543,10 @@ let v8SandboxProfile = Profile(
 
     additionalObjectGroups: [
         jsD8, jsD8Test, jsD8FastCAPI, gcOptions,
-        jsD8AccessCheckedObject, .jsWorkers, .jsWorkerPrototype,
+        jsD8AccessCheckedObject, jsD8Realm,
+        .jsWorkers, .jsWorkerPrototype,
         .jsWorkerConstructors,
+        jsRealmObject,
     ],
 
     additionalEnumerations: [.gcTypeEnum, .gcExecutionEnum, .jsD8AccessPolicyEnum],

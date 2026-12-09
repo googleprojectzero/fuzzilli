@@ -87,7 +87,8 @@ let v8HoleFuzzingProfile = Profile(
 
     additionalCodeGenerators: commonV8CodeGenerators + v8WasmCodeGenerators + v8RealmCodeGenerators
         + [
-            (V8GcGenerator, 10),
+            (HoleNanGenerator, 5),
+            (UndefinedNanGenerator, 5),
             (HoleLeakGenerator, 25),
         ],
 

@@ -113,4 +113,35 @@ import Testing
             }
         }
     }
+
+    @Test func testProfileEnvironmentsInitialize() {
+        let defaultTemplateNames = Set(ProgramTemplates.map { $0.name })
+        for (name, profile) in profiles {
+            let env = JavaScriptEnvironment(
+                additionalBuiltins: profile.additionalBuiltins,
+                additionalObjectGroups: profile.additionalObjectGroups,
+                additionalEnumerations: profile.additionalEnumerations,
+                additionalOptionsBags: profile.additionalOptionsBags)
+            _ = makeMockFuzzer(
+                environment: env, codeGenerators: profile.additionalCodeGenerators)
+            for (builtin, type) in profile.additionalBuiltins {
+                if let group = type.group {
+                    #expect(
+                        env.hasGroup(group),
+                        "Missing object group \(group) for builtin \(builtin) in profile \(name)")
+                }
+            }
+            let generatorNames = profile.additionalCodeGenerators.map { $0.0.name }
+            #expect(
+                Set(generatorNames).count == generatorNames.count,
+                "Duplicate additionalCodeGenerators in profile \(name)")
+            let templateNames = profile.additionalProgramTemplates.map { $0.name }
+            #expect(
+                Set(templateNames).count == templateNames.count,
+                "Duplicate additionalProgramTemplates in profile \(name)")
+            #expect(
+                Set(templateNames).isDisjoint(with: defaultTemplateNames),
+                "additionalProgramTemplates overlaps default ProgramTemplates in profile \(name)")
+        }
+    }
 }
