@@ -32,10 +32,16 @@ public class Storage: Module {
 
     private let statisticsExportInterval: Double?
 
+    // The randomized start-up decisions of this session, which are stored in the settings file.
+    private let resumableSettings: ResumableSettings?
+
     private unowned let fuzzer: Fuzzer
     private let logger: Logger
 
-    public init(for fuzzer: Fuzzer, storageDir: String, statisticsExportInterval: Double? = nil) {
+    public init(
+        for fuzzer: Fuzzer, storageDir: String, statisticsExportInterval: Double? = nil,
+        resumableSettings: ResumableSettings? = nil
+    ) {
         self.storageDir = storageDir
         self.crashesDir = storageDir + "/crashes"
         self.duplicateCrashesDir = storageDir + "/crashes/duplicates"
@@ -51,6 +57,7 @@ public class Storage: Module {
         self.unoptimizedDumpDir = storageDir + "/unoptimizedDump"
 
         self.statisticsExportInterval = statisticsExportInterval
+        self.resumableSettings = resumableSettings
 
         self.fuzzer = fuzzer
         self.logger = Logger(withLabel: "Storage")
@@ -88,14 +95,10 @@ public class Storage: Module {
             )
         }
 
-        struct Settings: Codable {
-            var processArguments: [String]
-            var tag: String?
-        }
-
-        // Write the current settings to disk.
-        let settings = Settings(
-            processArguments: Array(fuzzer.runner.processArguments[1...]), tag: fuzzer.config.tag)
+        // Write the current settings to disk. This replaces the settings of a resumed session.
+        let settings = StoredSettings(
+            processArguments: Array(fuzzer.runner.processArguments[1...]), tag: fuzzer.config.tag,
+            resumableSettings: resumableSettings)
         var settingsData: Data?
         do {
             let encoder = JSONEncoder()
@@ -106,8 +109,11 @@ public class Storage: Module {
         }
 
         do {
-            let settingsUrl = URL(fileURLWithPath: "\(self.storageDir)/settings.json")
-            try settingsData!.write(to: settingsUrl)
+            let settingsUrl = URL(
+                fileURLWithPath: "\(self.storageDir)/\(StoredSettings.filename)")
+            // The file is read again when the session is resumed. So replace it atomically:
+            // if the process is killed here, the settings of the resumed session remain.
+            try settingsData!.write(to: settingsUrl, options: .atomic)
         } catch {
             logger.fatal(
                 "Failed to write settings to disk. Is \(storageDir) writable by the current user?")
@@ -253,5 +259,26 @@ public class Storage: Module {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMddHHmmss"
         return formatter.string(from: Date())
+    }
+}
+
+/// The content of the settings file in the storage directory, which describes the current session.
+///
+/// As for `ResumableSettings`, the file must stay readable by later versions.
+struct StoredSettings: Codable {
+    static let filename = "settings.json"
+
+    /// All arguments of the target engine.
+    var processArguments: [String]
+
+    var tag: String?
+
+    /// Not present in files that were written by older versions.
+    var resumableSettings: ResumableSettings?
+
+    enum CodingKeys: String, CodingKey {
+        case processArguments = "processArguments"
+        case tag = "tag"
+        case resumableSettings = "resumableSettings"
     }
 }

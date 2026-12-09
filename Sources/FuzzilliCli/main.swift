@@ -70,6 +70,12 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
             --storagePath=path           : Path at which to store output files (crashes, corpus, etc.) to.
             --resume                     : If storage path exists, import the programs from the corpus/ subdirectory
             --overwrite                  : If storage path exists, delete all data in it and start a fresh fuzzing session
+            --preserveSettings           : Restore settings of the resumed session instead of deciding them anew: whether
+                                           Wasm is enabled, whether --swarmTesting was specified, and the JS engine
+                                           arguments chosen by --argumentRandomization. --swarmTesting and
+                                           --argumentRandomization are then ignored. If the resumed session stored no
+                                           settings, they are decided anew. Requires --resume. Must not be combined with
+                                           --wasm or --no-wasm. Only supported for standalone instances.
             --staticCorpus               : In this mode, we will just mutate the existing corpus and look for crashes.
                                            No new samples are added to the corpus, regardless of their coverage.
                                            This can be used to find different manifestations of bugs and
@@ -148,6 +154,9 @@ func configError(_ msg: String) -> Never {
     exit(-1)
 }
 
+// Initialize the logger such that we can print to the screen.
+let logger = Logger(withLabel: "Cli")
+
 let jsShellPath = args[0]
 
 if !FileManager.default.fileExists(atPath: jsShellPath) {
@@ -209,6 +218,7 @@ let corpusGenerationIterations = args.int(for: "--corpusGenerationIterations") ?
 let storagePath = args["--storagePath"]
 var resume = args.has("--resume")
 let overwrite = args.has("--overwrite")
+let preserveSettings = args.has("--preserveSettings")
 let staticCorpus = args.has("--staticCorpus")
 let trackConvergencePatterns = args.has("--trackConvergencePatterns")
 let fixedMinimizationTimeout = args.has("--fixedMinimizationTimeout")
@@ -223,7 +233,7 @@ let instanceType = args["--instanceType"] ?? "standalone"
 let corpusSyncMode = args["--corpusSyncMode"] ?? "full"
 let diagnostics = args.has("--diagnostics")
 let inspect = args.has("--inspect")
-let swarmTesting = args.has("--swarmTesting")
+let swarmTestingOnCommandline = args.has("--swarmTesting")
 let argumentRandomization = args.has("--argumentRandomization")
 let additionalArguments = args["--additionalArguments"] ?? ""
 let tag = args["--tag"]
@@ -239,10 +249,82 @@ case (false, true):
 case (false, false):
     wasmOverride = nil
 }
-// All nodes of a network must agree on whether Wasm is enabled, so these must not decide randomly.
-let enableWasm = profile.chooseWasmEnabled(
-    override: wasmOverride,
-    randomize: argumentRandomization && instanceType == "standalone")
+// The resumable settings of this session are whether Wasm is enabled, whether swarm testing is
+// enabled, and the arguments chosen by argument randomization. With --preserveSettings, they are
+// those of the resumed session. Each session stores its settings, also without this flag.
+//
+// All nodes of a network must agree on whether Wasm is enabled, so they neither decide it randomly
+// nor restore it.
+let isStandalone = instanceType == "standalone"
+
+// What --preserveSettings finds in the storage path of the session to resume.
+enum StoredSettingsOfResumedSession {
+    // The settings that the session stored.
+    case settings(ResumableSettings)
+    // There is no session to resume, or it stored no settings.
+    case none
+    // The settings of the session could not be loaded, with the reason.
+    case error(String)
+}
+
+// Loads the settings of the session to resume from its storage path.
+func loadSettingsOfResumedSession(fromStoragePath path: String) -> StoredSettingsOfResumedSession {
+    // Without a corpus, there is no session to resume.
+    guard FileManager.default.fileExists(atPath: path + "/corpus") else {
+        return .none
+    }
+    do {
+        guard let settings = try ResumableSettings.load(fromStorageDir: path) else {
+            return .none
+        }
+        return .settings(settings)
+    } catch {
+        return .error("\(error)")
+    }
+}
+
+// The settings of the resumed session that this session uses instead of deciding them anew.
+let restoredSettings: ResumableSettings?
+if preserveSettings {
+    if !resume {
+        configError("--preserveSettings requires --resume")
+    }
+    if !isStandalone {
+        configError("--preserveSettings is only supported for standalone instances")
+    }
+    // Whether Wasm is enabled is restored, so it can't be specified in addition. Swarm testing
+    // and argument randomization can: they are ignored if there are settings to restore, and
+    // apply to the settings that are decided anew otherwise.
+    if wasmOverride != nil {
+        configError("--preserveSettings must not be combined with --wasm or --no-wasm")
+    }
+    // A session can only be resumed with a storage path, which is checked below.
+    switch storagePath.map(loadSettingsOfResumedSession(fromStoragePath:)) ?? .none {
+    case .settings(let settings):
+        if settings.profile != profileName! {
+            configError(
+                "--preserveSettings can't restore the settings of the resumed session, which used the \(settings.profile) profile"
+            )
+        }
+        logger.info("Restored the settings of the resumed session")
+        restoredSettings = settings
+    case .none:
+        logger.info("Found no settings of a resumed session to restore, deciding them anew")
+        restoredSettings = nil
+    case .error(let reason):
+        logger.warning(
+            "Failed to load the settings of the resumed session, deciding them anew: \(reason)")
+        restoredSettings = nil
+    }
+} else {
+    restoredSettings = nil
+}
+let enableWasm =
+    restoredSettings?.isWasmEnabled
+    ?? profile.chooseWasmEnabled(
+        override: wasmOverride, randomize: argumentRandomization && isStandalone)
+// Only whether swarm testing is enabled is restored. Its weights are chosen anew below.
+let swarmTesting = restoredSettings?.swarmTesting ?? swarmTestingOnCommandline
 let wasmFeaturesRaw = args["--wasm-features"]?.split(separator: ",").map(String.init) ?? []
 let validWasmFeatures = ["custom-descriptors"]
 if let unknownFeature = wasmFeaturesRaw.first(where: { !validWasmFeatures.contains($0) }) {
@@ -524,13 +606,14 @@ if profile.isDifferential && storagePath == nil {
     configError("Differential fuzzing mode requires storage path")
 }
 
-// Initialize the logger such that we can print to the screen.
-let logger = Logger(withLabel: "Cli")
-
 ///
 /// Chose the code generator weights.
 ///
 
+// With restored settings, the commandline does not tell whether swarm testing is enabled.
+logger.info(
+    "Swarm testing is \(swarmTesting ? "enabled" : "disabled") (\(restoredSettings != nil ? "restored from the resumed session" : "as specified on the commandline"))"
+)
 if swarmTesting {
     logger.info("Choosing the following weights for Swarm Testing mode.")
     logger.info("Weight | CodeGenerator")
@@ -607,18 +690,38 @@ func loadCorpus(from dirPath: String) -> [Program] {
 // When using multiple jobs, all Fuzzilli instances should use the same arguments for the JS shell, even if
 // argument randomization is enabled. This way, their corpora are "compatible" and crashes that require
 // (a subset of) the randomly chosen flags can be reproduced on the main instance.
+//
+// The arguments chosen by argument randomization are part of the settings of the session, so that
+// they can be restored on resume.
 let processArgsConfig = ProcessArgsConfig(
     isWasmEnabled: enableWasm,
     enableCustomDescriptors: enableCustomDescriptors
 )
+let randomizedArguments =
+    if let restoredSettings {
+        restoredSettings.randomizedArguments
+    } else if argumentRandomization {
+        profile.randomizedProcessArgs(processArgsConfig)
+    } else {
+        [String]()
+    }
 let jsShellArguments =
-    profile.processArgs(processArgsConfig)
-    + (argumentRandomization ? profile.randomizedProcessArgs(processArgsConfig) : [])
+    profile.processArgs(processArgsConfig) + randomizedArguments
     + additionalArguments.split(separator: ",").map(String.init)
+let resumableSettings = ResumableSettings(
+    profile: profileName!, isWasmEnabled: enableWasm, swarmTesting: swarmTesting,
+    randomizedArguments: randomizedArguments)
+
+let wasmDecisionSource =
+    if restoredSettings != nil {
+        "restored from the resumed session"
+    } else if wasmOverride != nil {
+        "set on the commandline"
+    } else {
+        "decided by the \(profileName!) profile"
+    }
 logger.info("Using the following arguments for the target engine: \(jsShellArguments)")
-logger.info(
-    "Wasm is \(enableWasm ? "enabled" : "disabled") (\(wasmOverride == nil ? "decided by the \(profileName!) profile" : "set on the commandline"))"
-)
+logger.info("Wasm is \(enableWasm ? "enabled" : "disabled") (\(wasmDecisionSource))")
 if !wasmFeaturesRaw.isEmpty && !enableWasm {
     logger.info("Ignoring --wasm-features as Wasm is disabled")
 }
@@ -951,7 +1054,8 @@ fuzzer.sync {
                 for: fuzzer,
                 storageDir: path,
                 statisticsExportInterval: exportStatistics
-                    ? Double(statisticsExportInterval) * Minutes : nil
+                    ? Double(statisticsExportInterval) * Minutes : nil,
+                resumableSettings: resumableSettings
             ))
     }
 
