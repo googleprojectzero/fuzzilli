@@ -309,7 +309,7 @@ public let codeGeneratorWeights = [
     "WasmTableFillGenerator":                   5,
     "WasmGlobalStoreGenerator":                 2,
     "WasmGlobalLoadGenerator":                  2,
-    "WasmReassignmentGenerator":                2,
+    "WasmReassignmentGenerator":                8,
     "WasmDefineTagGenerator":                   4,
     "WasmAdHocModuleSignature":                 2,
 

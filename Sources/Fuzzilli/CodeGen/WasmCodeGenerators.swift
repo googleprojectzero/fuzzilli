@@ -2132,16 +2132,19 @@ public let WasmCodeGenerators: [CodeGenerator] = [
         function.wasmJSStringIntoCharCodeArray(str, array, start)
     },
 
-    // We cannot store to funcRefs or externRefs if they are not in a slot.
     CodeGenerator(
         "WasmReassignmentGenerator", inContext: .single(.wasmFunction),
-        inputs: .oneWasmNumericalPrimitive
+        inputs: .oneWasmPrimitive
     ) { b, v in
         let module = b.currentWasmModule
         let function = module.currentWasmFunction
+        let varType = b.type(of: v)
 
-        let reassignmentVariable = function.findOrGenerateWasmVar(
-            ofType: b.type(of: v))
+        guard
+            let reassignmentVariable = b.findVariable(satisfying: {
+                $0 != v && b.type(of: $0).Is(varType)
+            }) ?? function.generateRandomWasmVar(ofType: varType)
+        else { return }
 
         assert(b.type(of: reassignmentVariable).Is(.wasmPrimitive))
 

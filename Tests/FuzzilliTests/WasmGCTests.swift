@@ -2042,4 +2042,67 @@ struct WasmGCTests {
         }
         testForOutput(program: jsProg, runner: runner, outputString: "42\n")
     }
+
+    @Test func testWasmReassignmentGeneratorWithRefs() throws {
+        let runner = JavaScriptExecutor()!
+        let fuzzer = makeMockFuzzer(
+            config: Configuration(logLevel: .error, enableInspection: true),
+            environment: JavaScriptEnvironment())
+        let jsProg = fuzzer.sync {
+            let b = fuzzer.makeBuilder()
+            let reassignGen = fuzzer.codeGenerators.first {
+                $0.name == "WasmReassignmentGenerator"
+            }!
+
+            let typeGroup = b.wasmDefineTypeGroup {
+                let inner = b.wasmDefineStructType(
+                    fields: [.init(type: .wasmi32, mutability: true)])
+                let nonDefaultable = b.wasmDefineStructType(
+                    fields: [.init(type: .anyNonNullableIndexRef, mutability: true)],
+                    indexTypes: [inner])
+                return [inner, nonDefaultable]
+            }
+
+            let module = b.buildWasmModule { wasmModule in
+                wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
+                    // Case 1: sole non-defaultable struct ref in scope -> must bail out safely.
+                    let c42 = function.consti32(42)
+                    b.hide(c42)
+                    let s1 = function.wasmStructNew(structType: typeGroup[0], fields: [c42])
+                    let nonDef = function.wasmStructNew(structType: typeGroup[1], fields: [s1])
+                    b.hide(s1)
+                    #expect(b.complete(generator: reassignGen, withBudget: 0) == 0)
+
+                    // Case 2: two struct refs in scope -> must reassign to the other one.
+                    b.hide(nonDef)
+                    b.unhide(s1)
+                    let c99 = function.consti32(99)
+                    b.hide(c99)
+                    let s2 = function.wasmStructNew(structType: typeGroup[0], fields: [c99])
+                    #expect(b.complete(generator: reassignGen, withBudget: 0) == 1)
+
+                    return [
+                        function.wasmi32BinOp(
+                            function.wasmStructGet(theStruct: s1, fieldIndex: 0),
+                            function.wasmStructGet(theStruct: s2, fieldIndex: 0),
+                            binOpKind: .Add)
+                    ]
+                }
+            }
+
+            let wasmOut = b.callMethod(module.getExportedMethod(at: 0), on: module.loadExports())
+            b.callFunction(
+                b.createNamedVariable(forBuiltin: "output"),
+                withArgs: [b.callMethod("toString", on: wasmOut)])
+
+            let prog = b.finalize()
+            let reassigns = prog.code.filter { $0.op is WasmReassign }
+            #expect(reassigns.count == 1)
+            #expect(reassigns[0].input(0) != reassigns[0].input(1))
+            return fuzzer.lifter.lift(prog)
+        }
+        let result = try runner.executeScript(jsProg)
+        #expect(result.isSuccess, "Script failed: \(result.error)")
+        #expect(result.output == "84\n" || result.output == "198\n")
+    }
 }

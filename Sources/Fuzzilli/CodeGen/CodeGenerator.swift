@@ -193,10 +193,6 @@ public class GeneratorStub: Contributor {
             return Inputs(constraints: [.init(.wasmPrimitive)], mode: .strict)
         }
 
-        public static var oneWasmNumericalPrimitive: Inputs {
-            return Inputs(constraints: [.init(.wasmNumericalPrimitive)], mode: .strict)
-        }
-
         // Two inputs of type .jsAnything
         public static var two: Inputs {
             let jsAny = Constraint(.jsAnything)
