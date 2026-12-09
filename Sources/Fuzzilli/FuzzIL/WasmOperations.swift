@@ -1038,9 +1038,14 @@ final class WasmDefineElementSegment: WasmOperation {
     override var opcode: Opcode { .wasmDefineElementSegment(self) }
 
     let size: UInt32
+    let elementType: ILType
 
-    init(size: UInt32) {
+    init(size: UInt32, elementType: ILType) {
+        // TODO(bettscheider): Support additional reference types (e.g. anyref, i31ref) and general
+        // constant expressions.
+        assert(elementType == .wasmFuncRef() || elementType == .wasmExternRef())
         self.size = size
+        self.elementType = elementType
         super.init(numInputs: Int(size), numOutputs: 1, requiredContext: [.wasm])
     }
 }

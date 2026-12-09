@@ -7232,9 +7232,9 @@ struct WasmFoundationTests {
             b.buildWasmModule { wasmModule in
                 let f1 = wasmModule.addWasmFunction(with: [] => []) { _, _, _ in return [] }
                 let f2 = wasmModule.addWasmFunction(with: [] => []) { _, _, _ in return [] }
-                wasmModule.addElementSegment(elements: [])
-                wasmModule.addElementSegment(elements: [f1])
-                wasmModule.addElementSegment(elements: [f1, f2])
+                wasmModule.addElementSegment(elements: [], elementType: .wasmFuncRef())
+                wasmModule.addElementSegment(elements: [f1], elementType: .wasmFuncRef())
+                wasmModule.addElementSegment(elements: [f1, f2], elementType: .wasmFuncRef())
             }
         }
         testForOutput(program: jsProg, runner: runner, outputString: "")
@@ -7246,7 +7246,8 @@ struct WasmFoundationTests {
         let jsProg = buildAndLiftProgram { b in
             b.buildWasmModule { wasmModule in
                 let function = wasmModule.addWasmFunction(with: [] => []) { _, _, _ in return [] }
-                let segment = wasmModule.addElementSegment(elements: [function])
+                let segment = wasmModule.addElementSegment(
+                    elements: [function], elementType: .wasmFuncRef())
                 wasmModule.addWasmFunction(with: [] => []) { f, _, _ in
                     f.wasmDropElementSegment(elementSegment: segment)
                     return []
@@ -7282,8 +7283,9 @@ struct WasmFoundationTests {
                     minSize: 10,
                     definedSignatures: [],
                     isTable64: isTable64)
-                module.addElementSegment(elements: [])
-                let elemSegment2 = module.addElementSegment(elements: [f3, f3, f1, f2])
+                module.addElementSegment(elements: [], elementType: .wasmFuncRef())
+                let elemSegment2 = module.addElementSegment(
+                    elements: [f3, f3, f1, f2], elementType: .wasmFuncRef())
 
                 module.addWasmFunction(with: [] => [.wasmi64, .wasmi64]) { f, _, _ in
                     let tableOffset = { (i: Int) in

@@ -2457,7 +2457,8 @@ struct JSTyperTests {
                 let function = wasmModule.addWasmFunction(with: [] => []) { _, _, _ in [] }
                 let table = wasmModule.addTable(
                     elementType: .wasmFuncRef(), minSize: 10, isTable64: false)
-                let segment = wasmModule.addElementSegment(elements: [function])
+                let segment = wasmModule.addElementSegment(
+                    elements: [function], elementType: .wasmFuncRef())
                 wasmModule.addWasmFunction(with: [] => []) { f, _, _ in
                     let zero = f.consti32(0)
                     f.wasmTableInit(
@@ -2494,7 +2495,8 @@ struct JSTyperTests {
             // Use them in reverse order, through operations that take them at various input positions.
             let module = b.buildWasmModule { wasmModule in
                 let function = wasmModule.addWasmFunction(with: [] => []) { _, _, _ in [] }
-                let elementSegment = wasmModule.addElementSegment(elements: [function])
+                let elementSegment = wasmModule.addElementSegment(
+                    elements: [function], elementType: .wasmFuncRef())
                 let dataSegment = wasmModule.addDataSegment(segment: [1, 2, 3])
                 let signature = wasmModule.wasmDefineAdHocSignatureType(signature: [] => [])
                 wasmModule.addWasmFunction(with: [] => []) { f, _, _ in

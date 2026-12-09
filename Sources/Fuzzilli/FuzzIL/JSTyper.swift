@@ -970,7 +970,9 @@ public struct JSTyper: Analyzer {
                         elementType: op.elementType, limits: op.limits, isTable64: op.isTable64,
                         knownEntrySignatures: knownSignatures)))
         case .wasmDefineElementSegment(let op):
-            setType(of: instr.output, to: .wasmElementSegment(segmentLength: Int(op.size)))
+            setType(
+                of: instr.output,
+                to: .wasmElementSegment(segmentLength: Int(op.size), elementType: op.elementType))
         case .wasmDropElementSegment(_):
             type(of: instr.input(0)).wasmElementSegmentType!.markAsDropped()
         case .wasmDefineMemory(let op):

@@ -1813,6 +1813,7 @@ message WasmMemoryCopy {
 
 message WasmDefineElementSegment {
     uint32 size = 1;
+    WasmILType elementType = 2;
 }
 
 message WasmDropElementSegment {

@@ -274,7 +274,8 @@ struct WasmGCTests {
                 let f1 = wasmModule.addWasmFunction(signature: sigType) { function, _, _ in
                     return [function.consti32(20)]
                 }
-                let elementSegment = wasmModule.addElementSegment(elements: [f0, f1])
+                let elementSegment = wasmModule.addElementSegment(
+                    elements: [f0, f1], elementType: .wasmFuncRef())
                 wasmModule.addWasmFunction(with: [] => [.wasmi32]) { function, _, _ in
                     let array = function.wasmArrayNewElem(
                         arrayType: arrayType, elementSegment: elementSegment,
@@ -362,7 +363,8 @@ struct WasmGCTests {
                 let f2 = wasmModule.addWasmFunction(signature: sigType) { function, _, _ in
                     return [function.consti32(30)]
                 }
-                let elementSegment = wasmModule.addElementSegment(elements: [f0, f1, f2])
+                let elementSegment = wasmModule.addElementSegment(
+                    elements: [f0, f1, f2], elementType: .wasmFuncRef())
                 wasmModule.addWasmFunction(signature: sigType) { function, _, _ in
                     let array = function.wasmArrayNewDefault(
                         arrayType: arrayType, size: function.consti32(4))

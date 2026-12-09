@@ -879,9 +879,9 @@ struct WasmCustomDescriptorsTests {
                 return []
             }
 
-            let funcsElem = wasmModule.addElementSegment(elements: [
-                counterNew, counterAnswer, counterGet, counterInc,
-            ])
+            let funcsElem = wasmModule.addElementSegment(
+                elements: [counterNew, counterAnswer, counterGet, counterInc],
+                elementType: .wasmFuncRef())
 
             // 1 protoconfig:
             //   parentidx = -1 (0x7f)

@@ -935,7 +935,9 @@ public class WasmLifter {
     // Only supports:
     // - passive & active segments
     // - with custom table id
-    // - function-indices-as-elements (i.e. case 1 && 2 of the spec: https://webassembly.github.io/spec/core/binary/modules.html#element-section)
+    // - function-indices-as-elements (cases 1 & 2) and a subset of case 5 (passive externref
+    //   segments with global.get expressions) of the spec:
+    //   https://webassembly.github.io/spec/core/binary/modules.html#element-section
     // - one segment per table (assumes entries are continuous)
     // - constant starting index.
     private func buildElementSection() throws {
@@ -957,17 +959,28 @@ public class WasmLifter {
 
         // Passive element segments. They go first so that their indexes start with 0.
         for instruction in self.elementSegments {
-            let size = (instruction.op as! WasmDefineElementSegment).size
-            assert(size == instruction.numInputs)
-            // Element segment case 1 definition.
-            temp += [0x01]
-            // elemkind
-            temp += [0x00]
-            // Elements
-            temp += Leb128.unsignedEncode(instruction.numInputs)
-            for f in instruction.inputs {
-                let functionIdx = try resolveIdx(ofType: .function, for: f)
-                temp += Leb128.unsignedEncode(functionIdx)
+            let op = instruction.op as! WasmDefineElementSegment
+            assert(op.size == instruction.numInputs)
+            switch op.elementType {
+            case .wasmFuncRef():
+                // Passive element segment of function indices (flag 0x01, elemkind 0x00).
+                temp += [0x01, 0x00]
+                temp += Leb128.unsignedEncode(instruction.numInputs)
+                for f in instruction.inputs {
+                    let functionIdx = try resolveIdx(ofType: .function, for: f)
+                    temp += Leb128.unsignedEncode(functionIdx)
+                }
+            case .wasmExternRef():
+                // Passive element segment of constant expressions (flag 0x05, reftype externref).
+                temp += [0x05]
+                temp += try encodeType(.wasmExternRef())
+                temp += Leb128.unsignedEncode(instruction.numInputs)
+                for g in instruction.inputs {
+                    let globalIdx = try resolveIdx(ofType: .global, for: g)
+                    temp += Data([0x23]) + Leb128.unsignedEncode(globalIdx) + Data([0x0B])
+                }
+            default:
+                fatalError("Unsupported element segment type \(op.elementType)")
             }
         }
 
@@ -1599,6 +1612,19 @@ public class WasmLifter {
                     default:
                         // This instruction has likely expected some .object() of a specific group, as this variable can originate from outside wasm, it might have been reassigned to. Which means we will enter this path.
                         // Therefore we need to bail.
+                        throw CompileError.invalidInput
+                    }
+                }
+            }
+
+            if case .wasmDefineElementSegment(let op) = instr.op.opcode,
+                op.elementType == .wasmExternRef()
+            {
+                // Constant expressions (global.get) in element segments require immutable globals.
+                for input in instr.inputs {
+                    guard let globalType = typer.type(of: input).wasmGlobalType,
+                        globalType.valueType == .wasmExternRef(), !globalType.isMutable
+                    else {
                         throw CompileError.invalidInput
                     }
                 }

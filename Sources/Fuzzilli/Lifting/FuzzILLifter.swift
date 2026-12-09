@@ -1091,9 +1091,9 @@ public class FuzzILLifter: Lifter {
                 "\(output()) <- WasmDefineTable \(op.elementType)\(isTable64Str), (\(op.limits.min), \(String(describing: op.limits.max))), [\(inputs)]"
             )
 
-        case .wasmDefineElementSegment:
+        case .wasmDefineElementSegment(let op):
             let inputs = instr.inputs.map(lift).joined(separator: ", ")
-            w.emit("\(output()) <- WasmDefineElementSegment [\(inputs)]")
+            w.emit("\(output()) <- WasmDefineElementSegment \(op.elementType), [\(inputs)]")
 
         case .wasmDropElementSegment:
             w.emit("WasmDropElementSegment \(input(0))")

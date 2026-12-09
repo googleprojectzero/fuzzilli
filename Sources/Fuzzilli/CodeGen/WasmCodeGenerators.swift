@@ -378,12 +378,10 @@ public let WasmCodeGenerators: [CodeGenerator] = [
             return
         }
 
-        // Element segments currently only hold funcrefs, so the array's element type must also be funcref.
-        // TODO(bettscheider): Support non-funcref element segments and arrays in array.new_elem.
         let maybeArrayType = b.findVariable { v in
             let typeDesc =
                 b.type(of: v).wasmTypeDefinition?.description as? WasmArrayTypeDescription
-            return typeDesc?.elementType == .wasmFuncRef()
+            return typeDesc?.elementType == elementSegmentTypeInfo.elementType
         }
         guard let arrayType = maybeArrayType else { return }
 
@@ -523,9 +521,7 @@ public let WasmCodeGenerators: [CodeGenerator] = [
             return
         }
 
-        // array.init_elem requires a mutable array. Element segments currently only hold funcrefs,
-        // so the array's element type must also be funcref.
-        // TODO(bettscheider): Support non-funcref element segments and arrays in array.init_elem.
+        // array.init_elem requires a mutable array matching the element segment's element type.
         let maybeArray = b.findVariable { v in
             guard
                 let refType = b.type(of: v).wasmReferenceType,
@@ -535,7 +531,8 @@ public let WasmCodeGenerators: [CodeGenerator] = [
             else {
                 return false
             }
-            return arrayType.mutability && arrayType.elementType == .wasmFuncRef()
+            return arrayType.mutability
+                && arrayType.elementType == elementSegmentTypeInfo.elementType
         }
         guard let array = maybeArray else { return }
 
@@ -1268,7 +1265,7 @@ public let WasmCodeGenerators: [CodeGenerator] = [
         let elements: [Variable] = (0...Int.random(in: 0...8)).map { _ in
             b.findVariable { b.type(of: $0).Is(.wasmFunctionDef()) }!
         }
-        b.currentWasmModule.addElementSegment(elements: elements)
+        b.currentWasmModule.addElementSegment(elements: elements, elementType: .wasmFuncRef())
     },
 
     CodeGenerator(
@@ -1342,12 +1339,10 @@ public let WasmCodeGenerators: [CodeGenerator] = [
         if elementSegmentTypeInfo.isDropped {
             return
         }
-        // Element segments currently only hold funcrefs, so the destination table must also be a funcref table.
-        // TODO(bettscheider): Support non-funcref element segments and tables in table.init.
         let maybeTable = b.findVariable { v in
             let type = b.type(of: v)
             return type.Is(.object(ofGroup: "WasmTable"))
-                && type.wasmTableType!.elementType == .wasmFuncRef()
+                && type.wasmTableType!.elementType == elementSegmentTypeInfo.elementType
         }
         guard let table = maybeTable else { return }
 
@@ -3529,7 +3524,8 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         }
         assert(funcDefs.count == config.totalFunctionCount)
 
-        let functionsSegment = module.addElementSegment(elements: funcDefs)
+        let functionsSegment = module.addElementSegment(
+            elements: funcDefs, elementType: .wasmFuncRef())
         let configBytes = config.encode()
         let dataSegment = module.addDataSegment(segment: configBytes)
 

@@ -86,7 +86,8 @@ struct WasmTableTests {
                 let function = wasmModule.addWasmFunction(with: [] => []) { _, _, _ in [] }
                 let table = wasmModule.addTable(
                     elementType: .wasmFuncRef(), minSize: 10, isTable64: false)
-                let segment = wasmModule.addElementSegment(elements: [function])
+                let segment = wasmModule.addElementSegment(
+                    elements: [function], elementType: .wasmFuncRef())
                 wasmModule.addWasmFunction(with: [] => []) { f, _, _ in
                     let zero = f.consti32(0)
                     f.wasmTableInit(
@@ -132,7 +133,8 @@ struct WasmTableTests {
                 let f1 = wasmModule.addWasmFunction(with: [] => [.wasmi32]) { f, _, _ in
                     return [f.consti32(1337)]
                 }
-                let elementSegment = wasmModule.addElementSegment(elements: [f0, f1])
+                let elementSegment = wasmModule.addElementSegment(
+                    elements: [f0, f1], elementType: .wasmFuncRef())
                 let table1 = wasmModule.addTable(
                     elementType: .wasmFuncRef(), minSize: 5, maxSize: 10, isTable64: false)
                 let table2 = wasmModule.addTable(

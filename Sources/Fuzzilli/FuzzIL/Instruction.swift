@@ -1519,6 +1519,7 @@ extension Instruction: ProtobufConvertible {
             case .wasmDefineElementSegment(let op):
                 $0.wasmDefineElementSegment = Fuzzilli_Protobuf_WasmDefineElementSegment.with {
                     $0.size = op.size
+                    $0.elementType = ILTypeToWasmTypeEnum(op.elementType)
                 }
             case .wasmDropElementSegment(_):
                 $0.wasmDropElementSegment = Fuzzilli_Protobuf_WasmDropElementSegment()
@@ -2941,7 +2942,10 @@ extension Instruction: ProtobufConvertible {
                 initializedSlotCount: (inouts.count - 1) / 2,
                 isTable64: p.isTable64)
         case .wasmDefineElementSegment(let p):
-            op = WasmDefineElementSegment(size: p.size)
+            op = WasmDefineElementSegment(
+                size: p.size,
+                elementType: p.hasElementType ? WasmTypeEnumToILType(p.elementType) : .wasmFuncRef()
+            )
         case .wasmDropElementSegment(_):
             op = WasmDropElementSegment()
         case .wasmTableInit(_):

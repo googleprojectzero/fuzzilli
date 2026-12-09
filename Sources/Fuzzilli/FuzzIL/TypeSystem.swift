@@ -308,11 +308,17 @@ public struct ILType: Hashable {
         return ILType(definiteType: .wasmDataSegment, ext: typeExtension)
     }
 
-    public static func wasmElementSegment(segmentLength: Int? = nil) -> ILType {
-        let maybeWasmExtention = segmentLength.map { WasmElementSegmentType(segmentLength: $0) }
+    public static func wasmElementSegment() -> ILType {
         let typeExtension = TypeExtension(
             group: "WasmElementSegment", properties: Set(), methods: Set(), signature: nil,
-            wasmExt: maybeWasmExtention)
+            wasmExt: nil)
+        return ILType(definiteType: .wasmElementSegment, ext: typeExtension)
+    }
+
+    public static func wasmElementSegment(segmentLength: Int, elementType: ILType) -> ILType {
+        let typeExtension = TypeExtension(
+            group: "WasmElementSegment", properties: Set(), methods: Set(), signature: nil,
+            wasmExt: WasmElementSegmentType(segmentLength: segmentLength, elementType: elementType))
         return ILType(definiteType: .wasmElementSegment, ext: typeExtension)
     }
 
@@ -2553,20 +2559,24 @@ public class WasmDataSegmentType: WasmTypeExtension {
 
 public class WasmElementSegmentType: WasmTypeExtension {
     let segmentLength: Int
+    let elementType: ILType
     private(set) var isDropped: Bool
 
     override func isEqual(to other: WasmTypeExtension) -> Bool {
         guard let other = other as? WasmElementSegmentType else { return false }
-        return self.segmentLength == other.segmentLength && self.isDropped == other.isDropped
+        return self.segmentLength == other.segmentLength && self.elementType == other.elementType
+            && self.isDropped == other.isDropped
     }
 
     override public func hash(into hasher: inout Hasher) {
         hasher.combine(segmentLength)
+        hasher.combine(elementType)
         hasher.combine(isDropped)
     }
 
-    init(segmentLength: Int) {
+    init(segmentLength: Int, elementType: ILType) {
         self.segmentLength = segmentLength
+        self.elementType = elementType
         self.isDropped = false
     }
 

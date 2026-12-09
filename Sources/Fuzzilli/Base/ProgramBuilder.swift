@@ -5769,7 +5769,7 @@ public class ProgramBuilder {
             elementSegment: Variable, table: Variable, tableOffset: Variable,
             elementSegmentOffset: Variable, elementCount: Variable
         ) {
-            let elementSegmentType = ILType.wasmFuncRef()
+            let elementSegmentType = b.type(of: elementSegment).wasmElementSegmentType!.elementType
             let tableElemType = b.type(of: table).wasmTableType!.elementType
             assert(elementSegmentType.Is(tableElemType))
 
@@ -6759,8 +6759,8 @@ public class ProgramBuilder {
             arrayType: Variable, elementSegment: Variable, offset: Variable, size: Variable
         ) -> Variable {
             let arrayDesc = b.jsTyper.getTypeDescription(of: arrayType) as! WasmArrayTypeDescription
-            // TODO(bettscheider): Support more types than funcrefs.
-            assert(arrayDesc.elementType == .wasmFuncRef())
+            let elementSegmentType = b.type(of: elementSegment).wasmElementSegmentType!.elementType
+            assert(elementSegmentType.Is(arrayDesc.elementType))
             return b.emit(
                 WasmArrayNewElem(),
                 withInputs: [arrayType, elementSegment, offset, size],
@@ -6810,8 +6810,8 @@ public class ProgramBuilder {
         ) {
             let arrayDesc = b.jsTyper.getTypeDescription(of: array) as! WasmArrayTypeDescription
             assert(arrayDesc.mutability)
-            // TODO(bettscheider): Support more types than funcrefs.
-            assert(arrayDesc.elementType == .wasmFuncRef())
+            let elementSegmentType = b.type(of: elementSegment).wasmElementSegmentType!.elementType
+            assert(elementSegmentType.Is(arrayDesc.elementType))
             b.emit(
                 WasmArrayInitElem(),
                 withInputs: [array, arrayIndex, elementSegment, elementOffset, size],
@@ -7092,12 +7092,23 @@ public class ProgramBuilder {
         }
 
         @discardableResult
-        public func addElementSegment(elements: [Variable]) -> Variable {
-            let inputTypes = Array(
-                repeating: getEntryTypeForTable(elementType: ILType.wasmFuncRef()),
-                count: elements.count)
+        public func addElementSegment(elements: [Variable], elementType: ILType) -> Variable {
+            let entryType: ILType
+            switch elementType {
+            case .wasmFuncRef():
+                entryType = .wasmFunctionDef()
+            case .wasmExternRef():
+                // Immutable WasmGlobals are the only .wasm-scope variables that can supply an externref.
+                entryType = .object(
+                    ofGroup: "WasmGlobal",
+                    withWasmType: WasmGlobalType(valueType: .wasmExternRef(), isMutable: false))
+            default:
+                fatalError("Unsupported element segment type \(elementType)")
+            }
+            let inputTypes = Array(repeating: entryType, count: elements.count)
             return b.emit(
-                WasmDefineElementSegment(size: UInt32(elements.count)), withInputs: elements,
+                WasmDefineElementSegment(size: UInt32(elements.count), elementType: elementType),
+                withInputs: elements,
                 types: inputTypes
             ).output
         }
