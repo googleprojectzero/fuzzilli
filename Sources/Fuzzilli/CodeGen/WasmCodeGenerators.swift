@@ -3422,28 +3422,22 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         let function = b.currentWasmModule.currentWasmFunction
 
         func randomExternRef() -> Variable {
-            // Externref globals frequently hold JS objects (see WasmGlobalGenerator).
-            if probability(0.75),
-                let global = b.findVariable(satisfying: {
-                    let t = b.type(of: $0)
-                    return t.Is(.object(ofGroup: "WasmGlobal"))
-                        && t.wasmGlobalType?.valueType == .wasmExternRef()
-                })
-            {
-                return function.wasmLoadGlobal(globalVariable: global)
+            if probability(0.75), let externRef = function.loadRandomExternRefGlobal() {
+                return externRef
             }
             return function.findOrGenerateWasmVar(ofType: .wasmExternRef())
         }
 
-        func randomConfigName() -> String {
-            return withEqualProbability(
-                { b.randomCustomPropertyName() },
-                { b.randomCustomMethodName() },
-                {
-                    chooseUniform(from: [
-                        "0", "1", "valueOf", "toString", "constructor", "prototype", "",
-                    ])
-                })
+        // Prefer the custom names, which JS code expects on described structs (see
+        // ProgramBuilder.mapWasmToJsType): method names for methods, property names for accessors
+        // and constructors. Occasionally use special names.
+        func randomConfigName(isMethod: Bool) -> String {
+            if probability(0.1) {
+                return chooseUniform(from: [
+                    "0", "1", "valueOf", "toString", "constructor", "prototype", "",
+                ])
+            }
+            return isMethod ? b.randomCustomMethodName() : b.randomCustomPropertyName()
         }
 
         func randomMethods(maxCount: Int) -> [WasmPrototypeConfiguration.MethodConfig] {
@@ -3453,15 +3447,35 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
                 // Occasionally pair a getter and setter under the same name to exercise
                 // AccessorPair merging in the engine.
                 if methods.count + 2 <= count && probability(0.3) {
-                    let name = randomConfigName()
+                    let name = randomConfigName(isMethod: false)
                     methods.append(.init(kind: .getter, name: name))
                     methods.append(.init(kind: .setter, name: name))
                 } else {
                     let kind = chooseUniform(from: WasmPrototypeConfiguration.MethodKind.allCases)
-                    methods.append(.init(kind: kind, name: randomConfigName()))
+                    methods.append(
+                        .init(kind: kind, name: randomConfigName(isMethod: kind == .method)))
                 }
             }
             return methods
+        }
+
+        // Instance methods and accessors get their JS receiver (typically a described Wasm struct)
+        // as the first argument, so prefer functions whose first parameter accepts a struct.
+        func randomFunction(receivesStruct: Bool) -> Variable {
+            if receivesStruct,
+                let funcDef = b.findVariable(satisfying: {
+                    let t = b.type(of: $0)
+                    guard t.Is(.wasmFunctionDef()),
+                        let receiver = t.wasmFunctionDefSignature?.parameterTypes.first
+                    else { return false }
+                    return ILType.wasmRefExtern().Is(receiver)
+                        || ILType.wasmRefStruct().Is(receiver)
+                        || (receiver.Is(.wasmStructRef()) && !receiver.Is(.wasmNullRef()))
+                })
+            {
+                return funcDef
+            }
+            return b.findVariable { b.type(of: $0).Is(.wasmFunctionDef()) }!
         }
 
         let numProtos = Int.random(in: 0...3)
@@ -3472,7 +3486,9 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
             protoVars.append(randomExternRef())
             let ctor: WasmPrototypeConfiguration.ConstructorConfig? =
                 probability(0.5)
-                ? .init(name: randomConfigName(), staticMethods: randomMethods(maxCount: 2))
+                ? .init(
+                    name: randomConfigName(isMethod: false),
+                    staticMethods: randomMethods(maxCount: 2))
                 : nil
             let methods = randomMethods(maxCount: 3)
             let parentIdx: Int32 =
@@ -3482,10 +3498,20 @@ private let wasmCustomDescriptorsCodeGenerators: [CodeGenerator] = [
         }
 
         let config = WasmPrototypeConfiguration(prototypes: protoConfigs)
-        let funcVars: [Variable] = (0..<config.totalFunctionCount).map { _ in
-            let funcDef = b.findVariable { b.type(of: $0).Is(.wasmFunctionDef()) }!
-            return function.wasmRefFunc(funcDef)
+        // configureAll consumes the functions in this order: per prototype, the constructor and its
+        // static methods (which don't get a receiver), then the instance methods and accessors.
+        var funcVars: [Variable] = []
+        for proto in protoConfigs {
+            if let ctor = proto.constructor {
+                for _ in 0...ctor.staticMethods.count {
+                    funcVars.append(function.wasmRefFunc(randomFunction(receivesStruct: false)))
+                }
+            }
+            for _ in proto.methods {
+                funcVars.append(function.wasmRefFunc(randomFunction(receivesStruct: true)))
+            }
         }
+        assert(funcVars.count == config.totalFunctionCount)
 
         let prototypesArray = function.wasmArrayNewFixed(
             arrayType: prototypesArrayType, elements: protoVars)

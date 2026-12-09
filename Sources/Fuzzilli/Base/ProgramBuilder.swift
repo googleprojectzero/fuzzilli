@@ -1588,6 +1588,17 @@ public class ProgramBuilder {
             return .function()
         } else if type.Is(.wasmI31Ref()) {
             return .integer
+        } else if case .Index(let desc, _) = type.wasmReferenceType?.kind,
+            let descriptor = (desc.get() as? WasmStructTypeDescription)?.descriptor
+                as? WasmStructTypeDescription,
+            descriptor.firstFieldCanBePrototype
+        {
+            // With --wasm-js-interop, such structs get the JS prototype stored in their descriptor,
+            // on which configureAll can install methods and accessors. Guess the members from the
+            // custom names, which the WasmJSPrototypesConfigureAllGenerator prefers as well.
+            return .object(
+                withProperties: JavaScriptEnvironment.CustomPropertyNames,
+                withMethods: JavaScriptEnvironment.CustomMethodNames)
         } else if type.Is(.wasmGenericRef) {
             return .jsAnything
         } else {
@@ -6305,9 +6316,41 @@ public class ProgramBuilder {
                 ).outputs)
         }
 
-        public func generateRandomWasmVar(ofType type: ILType) -> Variable? {
-            let generateDefaultStruct: (Variable, WasmStructTypeDescription) -> Variable = {
+        /// Loads a random `externref` WasmGlobal if one is in scope. Externref globals frequently
+        /// hold JS objects (see `WasmGlobalGenerator`), e.g. prototypes for custom descriptors.
+        /// Prefer over findOrGenerateWasmVar(.wasmExternRef()) to avoid null/i31/JSString values.
+        public func loadRandomExternRefGlobal() -> Variable? {
+            b.findVariable {
+                let t = self.b.type(of: $0)
+                return t.Is(.object(ofGroup: "WasmGlobal"))
+                    && t.wasmGlobalType?.valueType == .wasmExternRef()
+            }.map(wasmLoadGlobal)
+        }
+
+        public func generateRandomWasmVar(ofType type: ILType, allowNonNullRefs: Bool = true)
+            -> Variable?
+        {
+            // Allocates a struct of a defaultable type, mostly with default field values. A descriptor
+            // whose first field V8 uses as the JS prototype of the described structs instead gets an
+            // externref there (often a JS object loaded from a global), so that the described structs
+            // actually get a JS prototype. Its other reference fields reuse existing values or stay
+            // null, to avoid recursively generating further structs.
+            let generateStruct: (Variable, WasmStructTypeDescription) -> Variable = {
                 structType, structDesc in
+                if structDesc.firstFieldCanBePrototype && structDesc.descriptor == nil {
+                    let protoFieldType = structDesc.fields[0].type
+                    let prototype =
+                        (protoFieldType == .wasmExternRef() && probability(0.75)
+                            ? self.loadRandomExternRefGlobal() : nil)
+                        ?? self.findOrGenerateWasmVar(ofType: protoFieldType)
+                    let otherFields = structDesc.fields.dropFirst().map { field in
+                        let type = field.type.unpacked()
+                        return self.b.randomVariable(ofType: type)
+                            ?? self.generateRandomWasmVar(ofType: type, allowNonNullRefs: false)!
+                    }
+                    return self.wasmStructNew(
+                        structType: structType, fields: [prototype] + otherFields)
+                }
                 if let descriptorDesc = structDesc.descriptor {
                     let descriptorType = ILType.wasmIndexRef(
                         descriptorDesc, nullability: false, isExact: true)
@@ -6342,7 +6385,7 @@ public class ProgramBuilder {
                         // TODO(pawkra): add support for shared refs.
                         assert(!heapTypeInfo.shared)
                         // Prefer generating a non-null value.
-                        if probability(0.75) || !nullable {
+                        if (allowNonNullRefs && probability(0.75)) || !nullable {
                             let allOptions: [(ILType, () -> Variable?)] = [
                                 (
                                     .wasmRefI31(),
@@ -6366,7 +6409,7 @@ public class ProgramBuilder {
                                             let structDesc =
                                                 self.b.type(of: structType).wasmTypeDefinition!
                                                 .description as! WasmStructTypeDescription
-                                            return generateDefaultStruct(structType, structDesc)
+                                            return generateStruct(structType, structDesc)
                                         }
                                     }
                                 ),
@@ -6388,6 +6431,12 @@ public class ProgramBuilder {
                                             self.consti32(
                                                 Int32(truncatingIfNeeded: self.b.randomInt())))
                                         return self.wasmExternConvertAny(i31)
+                                    }
+                                ),
+                                (
+                                    .wasmExternRef(),
+                                    {
+                                        self.loadRandomExternRefGlobal()
                                     }
                                 ),
                                 (
@@ -6418,7 +6467,9 @@ public class ProgramBuilder {
                         }
                     case .Index(let desc, let isExact):
                         let nullable = type.wasmReferenceType!.nullability
-                        if probability(0.5) || !nullable, let desc = desc.get() {
+                        if (allowNonNullRefs && probability(0.5)) || !nullable,
+                            let desc = desc.get()
+                        {
                             let abstractSuper = desc.abstractHeapSupertype!.heapType
                             // For functions we can't just "func.new" a new instance of a type,
                             // differently to structs and arrays.
@@ -6430,7 +6481,7 @@ public class ProgramBuilder {
                                 && (desc as! WasmStructTypeDescription).isDefaultable()
                             {
                                 let structDesc = desc as! WasmStructTypeDescription
-                                return generateDefaultStruct(
+                                return generateStruct(
                                     b.jsTyper.getWasmTypeDef(for: type), structDesc)
                             }
                             if abstractSuper == .WasmFunc {

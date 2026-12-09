@@ -1098,4 +1098,69 @@ struct WasmCustomDescriptorsTests {
         }
         testForOutput(program: jsProg, runner: runner, outputString: "7\n99\ntrue\ntrue\n")
     }
+
+    @Test func testConfiguredMethodOnDescribedStructFromJS() throws {
+        let runner = JavaScriptExecutor(withArguments: ["--wasm-js-interop"])!
+        let jsProg = buildAndLiftProgram(config: config) { b in
+            let arrayTypes = defineConfigureAllArrayTypes(in: b)
+            let types = b.wasmDefineTypeGroup {
+                let described = b.wasmDefineStructType(
+                    fields: [.init(type: .wasmi32, mutability: false)])
+                let descriptor = b.wasmDefineStructType(
+                    fields: [.init(type: .wasmExternRef(), mutability: false)],
+                    describes: described)
+                return [described, descriptor]
+            }
+            let structType = types[0]
+            let descriptorType = types[1]
+            let structRefType = ILType.wasmIndexRef(
+                b.type(of: structType).wasmTypeDefinition!.description!, nullability: false)
+            let protoGlobal = b.createWasmGlobal(
+                value: .externref, isMutable: false, initialValue: b.createObject(with: [:]))
+
+            b.emit(BeginWasmModule())
+            let module = b.currentWasmModule
+            let method = module.addWasmFunction(with: [.wasmExternRef()] => [.wasmi32]) {
+                f, _, _ in [f.consti32(42)]
+            }
+            // Returns a struct whose descriptor holds the JS prototype.
+            module.addWasmFunction(with: [] => [structRefType]) { f, _, _ in
+                let descriptor = f.wasmStructNew(
+                    structType: descriptorType,
+                    fields: [f.wasmLoadGlobal(globalVariable: protoGlobal)])
+                return [
+                    f.wasmStructNewDesc(
+                        structType: structType, descriptor: descriptor, fields: [f.consti32(7)])
+                ]
+            }
+            // Installs `method` as method "m" on the prototype when the module is instantiated.
+            let configBytes = WasmPrototypeConfiguration(prototypes: [
+                .init(methods: [.init(kind: .method, name: "m")])
+            ]).encode()
+            let dataSegment = module.addDataSegment(segment: configBytes)
+            let start = module.addWasmFunction(with: [] => []) { f, _, _ in
+                let prototypes = f.wasmArrayNewFixed(
+                    arrayType: arrayTypes.protos,
+                    elements: [f.wasmLoadGlobal(globalVariable: protoGlobal)])
+                let functions = f.wasmArrayNewFixed(
+                    arrayType: arrayTypes.funcs, elements: [f.wasmRefFunc(method)])
+                let data = f.wasmArrayNewData(
+                    arrayType: arrayTypes.data, dataSegment: dataSegment,
+                    offset: f.consti32(0), size: f.consti32(Int32(configBytes.count)))
+                f.wasmJSPrototypesConfigureAll(
+                    prototypes: prototypes, functions: functions, data: data,
+                    constructors: f.wasmRefNull(type: .wasmExternRef()))
+                return []
+            }
+            b.emit(EndWasmModule(hasStartFunction: true), withInputs: [start])
+
+            let instance = b.callMethod(module.getExportedMethod(at: 1), on: module.loadExports())
+            // JS code treats described structs as objects that may have the custom methods.
+            #expect(b.type(of: instance).methods.contains("m"))
+            b.callFunction(
+                b.createNamedVariable(forBuiltin: "output"),
+                withArgs: [b.callMethod("m", on: instance)])
+        }
+        testForOutput(program: jsProg, runner: runner, outputString: "42\n")
+    }
 }

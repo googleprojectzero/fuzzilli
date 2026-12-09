@@ -3145,6 +3145,15 @@ class WasmStructTypeDescription: WasmTypeDescription {
         fields.allSatisfy { $0.type.isWasmDefaultable }
     }
 
+    /// Whether this is a descriptor whose first field V8 uses as the JS prototype of the described
+    /// structs (with --wasm-js-interop), i.e. the first field is an immutable externref. This mirrors
+    /// V8's `StructType::first_field_can_be_prototype()`.
+    var firstFieldCanBePrototype: Bool {
+        guard describes != nil, let first = fields.first else { return false }
+        return !first.mutability && first.type.Is(.wasmExternRef())
+            && !first.type.Is(.wasmNullExternRef())
+    }
+
     override func format(abbreviate: Bool) -> String {
         let abbreviated = "\(super.format(abbreviate: abbreviate)) Struct"
         if abbreviate {
