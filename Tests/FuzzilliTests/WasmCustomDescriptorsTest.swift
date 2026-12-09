@@ -1163,4 +1163,61 @@ struct WasmCustomDescriptorsTests {
         }
         testForOutput(program: jsProg, runner: runner, outputString: "42\n")
     }
+
+    @Test func testConfigureAllExternRefSegmentAndStackElision() throws {
+        let runner = JavaScriptExecutor(withArguments: ["--wasm-js-interop"])!
+        let configBytes = WasmPrototypeConfiguration(prototypes: [
+            .init(methods: [.init(kind: .method, name: "m")])
+        ]).encode()
+        let jsProg = buildAndLiftProgram(config: config) { b in
+            let arrayTypes = defineConfigureAllArrayTypes(in: b)
+            let proto = b.createObject(with: [:])
+            let protoGlobal = b.createWasmGlobal(
+                value: .externref, isMutable: false, initialValue: proto)
+            let ctorsGlobal = b.createWasmGlobal(
+                value: .externref, isMutable: false, initialValue: b.createObject(with: [:]))
+
+            b.emit(BeginWasmModule())
+            let module = b.currentWasmModule
+            let method = module.addWasmFunction(with: [.wasmExternRef()] => [.wasmi32]) {
+                f, _, _ in [f.consti32(42)]
+            }
+            let protosSeg = module.addElementSegment(
+                elements: [protoGlobal], elementType: .wasmExternRef())
+            let funcsSeg = module.addElementSegment(
+                elements: [method], elementType: .wasmFuncRef())
+            let dataSeg = module.addDataSegment(segment: configBytes)
+            let start = module.addWasmFunction(with: [] => []) { f, _, _ in
+                let protos = f.wasmArrayNewElem(
+                    arrayType: arrayTypes.protos, elementSegment: protosSeg,
+                    offset: f.consti32(0), size: f.consti32(1))
+                let funcs = f.wasmArrayNewElem(
+                    arrayType: arrayTypes.funcs, elementSegment: funcsSeg,
+                    offset: f.consti32(0), size: f.consti32(1))
+                let data = f.wasmArrayNewData(
+                    arrayType: arrayTypes.data, dataSegment: dataSeg,
+                    offset: f.consti32(0), size: f.consti32(Int32(configBytes.count)))
+                let ctors = f.wasmLoadGlobal(globalVariable: ctorsGlobal)
+                f.wasmJSPrototypesConfigureAll(
+                    prototypes: protos, functions: funcs, data: data, constructors: ctors)
+                return []
+            }
+            b.emit(EndWasmModule(hasStartFunction: true), withInputs: [start])
+
+            b.callFunction(
+                b.createNamedVariable(forBuiltin: "output"),
+                withArgs: [b.callMethod("m", on: proto)])
+        }
+        // Verify zero local.set/local.get spills between the array.new_* and call instructions
+        // so V8 Liftoff's PrototypeSetupSequenceDetector matches the start function body.
+        let flatBytes = jsProg.components(separatedBy: .whitespacesAndNewlines).joined()
+        let dataLenHex = String(format: "0x%02X", configBytes.count)
+        let fastPathRegex = try Regex(
+            "0x41,0x00,0x41,0x01,0xFB,0x0A,0x[0-9A-F]{2},0x00,"
+                + "0x41,0x00,0x41,0x01,0xFB,0x0A,0x[0-9A-F]{2},0x01,"
+                + "0x41,0x00,0x41,\(dataLenHex),0xFB,0x09,0x[0-9A-F]{2},0x00,"
+                + "0x23,0x01,0x10,0x00,0x0B")
+        #expect(flatBytes.contains(fastPathRegex))
+        testForOutput(program: jsProg, runner: runner, outputString: "42\n")
+    }
 }

@@ -452,8 +452,36 @@ public class WasmLifter {
         //
         // Lift each instruction individually into a byte buffer. This happens sequentially, you better have all the information you will need here.
 
+        var useCounts: VariableMap<Int>? = nil
+        if self.instructionBuffer.contains(where: { $0.op is WasmJSPrototypesConfigureAll }) {
+            var counts = VariableMap<Int>()
+            for instr in self.instructionBuffer {
+                for input in instr.inputs {
+                    counts[input] = (counts[input] ?? 0) + 1
+                }
+            }
+            useCounts = counts
+        }
+
         // Collect function/type/signature information.
-        for instr in self.instructionBuffer {
+        var index = 0
+        while index < self.instructionBuffer.count {
+            if let useCounts, matchConfigureAllFastPath(at: index, useCounts: useCounts) {
+                // Emit directly on the Wasm operand stack with no local.set / local.get spills so
+                // V8 Liftoff's PrototypeSetupSequenceDetector matches the raw wire bytes.
+                for offset in 0..<Self.configureAllSequenceLength {
+                    let seqInstr = self.instructionBuffer[index + offset]
+                    let needsByteEmission = updateLifterState(wasmInstruction: seqInstr)
+                    assert(needsByteEmission)
+                    updateVariableAnalysis(forInstruction: seqInstr)
+                    try emitBytesForInstruction(forInstruction: seqInstr)
+                }
+                index += Self.configureAllSequenceLength
+                continue
+            }
+
+            let instr = self.instructionBuffer[index]
+            index += 1
             let needsByteEmission = updateLifterState(wasmInstruction: instr)
 
             // TODO: Check if we are in a .wasmFunction context and if so, update variableAnalysis.
@@ -1451,6 +1479,54 @@ public class WasmLifter {
         }
 
         return false
+    }
+
+    private static let configureAllSequenceLength = 11
+
+    // Matches the 11-instruction sequence recognized by V8 Liftoff's PrototypeSetupSequenceDetector
+    // when all 10 intermediate outputs are single-use:
+    //   i32.const, i32.const, array.new_elem,
+    //   i32.const, i32.const, array.new_elem,
+    //   i32.const, i32.const, array.new_data,
+    //   global.get, call $configureAll
+    private func matchConfigureAllFastPath(at start: Int, useCounts: VariableMap<Int>) -> Bool {
+        let callOffset = Self.configureAllSequenceLength - 1
+        let code = self.instructionBuffer
+        guard start + callOffset < code.count else { return false }
+        let call = code[start + callOffset]
+        guard call.op is WasmJSPrototypesConfigureAll else { return false }
+        let o1 = code[start]
+        guard o1.op is Consti32 else { return false }
+
+        let l1 = code[start + 1]
+        let protos = code[start + 2]
+        let o2 = code[start + 3]
+        let l2 = code[start + 4]
+        let funcs = code[start + 5]
+        let o3 = code[start + 6]
+        let l3 = code[start + 7]
+        let data = code[start + 8]
+        let ctors = code[start + 9]
+
+        guard l1.op is Consti32,
+            protos.op is WasmArrayNewElem,
+            protos.input(2) == o1.output, protos.input(3) == l1.output,
+            o2.op is Consti32, l2.op is Consti32,
+            funcs.op is WasmArrayNewElem,
+            funcs.input(2) == o2.output, funcs.input(3) == l2.output,
+            o3.op is Consti32, l3.op is Consti32,
+            data.op is WasmArrayNewData,
+            data.input(2) == o3.output, data.input(3) == l3.output,
+            ctors.op is WasmLoadGlobal,
+            call.input(0) == protos.output, call.input(1) == funcs.output,
+            call.input(2) == data.output, call.input(3) == ctors.output
+        else {
+            return false
+        }
+
+        // Single-use guarantees no other instruction (including WasmReassign) touches the
+        // intermediate outputs, so leaving them on the operand stack is safe.
+        return (0..<callOffset).allSatisfy { useCounts[code[start + $0].output] == 1 }
     }
 
     // requires that the instr has been analyzed before. Maybe assert that?
