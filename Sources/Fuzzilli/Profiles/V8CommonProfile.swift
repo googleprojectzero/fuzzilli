@@ -399,10 +399,6 @@ public let DeoptimizeNowGenerator = CodeGenerator("DeoptimizeNowGenerator") { b 
 }
 
 // Toggles forcing slow paths in builtins and runtime functions.
-public let SetForceSlowPathGenerator = CodeGenerator("SetForceSlowPathGenerator") { b in
-    b.v8Native.setForceSlowPath(probability(0.5))
-}
-
 public let WorkerGenerator = CodeGenerator("WorkerGenerator") { b in
     let workerSignature = Signature(withParameterCount: Int.random(in: 0...3))
 
@@ -1201,13 +1197,9 @@ public let V8RegExpFuzzer = ProgramTemplate("RegExpFuzzer") { b in
         b.doReturn(resultVar)
     }
 
-    b.v8Native.setForceSlowPath(false)
-    // compile the regexp once
+    // Compile the regexp once, then execute it.
     b.callFunction(f)
-    let resFast = b.callFunction(f)
-    b.v8Native.setForceSlowPath(true)
-    let resSlow = b.callFunction(f)
-    b.v8Native.setForceSlowPath(false)
+    b.callFunction(f)
 
     b.build(n: 15)
 }
@@ -2244,7 +2236,6 @@ public let commonV8CodeGenerators: [(CodeGenerator, Int)] = [
     (DisableEagerInliningGenerator, 5),
     (DeoptimizeFunctionGenerator, 5),
     (DeoptimizeNowGenerator, 5),
-    (SetForceSlowPathGenerator, 5),
     (V8DispatchTableGCIntervalGenerator, 5),
     (V8SimulateNewspaceFullGenerator, 5),
     (V8GcGenerator, 10),

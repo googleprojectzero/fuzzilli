@@ -41,7 +41,6 @@ public enum V8RuntimeNative: String, CaseIterable {
     case scheduleGCInStackCheck = "ScheduleGCInStackCheck"
     case setAllocationTimeout = "SetAllocationTimeout"
     case setDispatchTableGCInterval = "SetDispatchTableGCInterval"
-    case setForceSlowPath = "SetForceSlowPath"
     case shareObject = "ShareObject"
     case simulateNewspaceFull = "SimulateNewspaceFull"
     case wasmArray = "WasmArray"
@@ -189,10 +188,6 @@ public struct V8NativesBuilder {
 
     public func setDispatchTableGCInterval(_ interval: Variable) {
         emit(.setDispatchTableGCInterval, args: [interval])
-    }
-
-    public func setForceSlowPath(_ enabled: Bool) {
-        emit(.setForceSlowPath, literalArgs: [enabled ? "true" : "false"])
     }
 
     @discardableResult
