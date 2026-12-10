@@ -31,6 +31,9 @@ import Foundation
 public class ParallelCorpusImporter {
     /// Creates the (uninitialized) import worker with the given instance id. The importer adds the
     /// `Statistics` module to it.
+    ///
+    /// The import workers are created concurrently, so the factory must be safe to call from multiple
+    /// threads at the same time.
     public typealias WorkerFactory = (_ instanceId: Int) -> Fuzzer
 
     /// Interval in which the progress of the import is logged.
@@ -77,15 +80,20 @@ public class ParallelCorpusImporter {
 
     /// Runs the parallel import of the corpus scheduled on the parent.
     ///
-    /// Must not be called on the queue of a fuzzer instance. Once all import workers are done, the
-    /// parent adopts their merged state, completing its corpus import, and `completion` is invoked on
-    /// the parent's queue.
+    /// Must not be called on the queue of a fuzzer instance. Returns once the import workers are
+    /// created, while they are still being initialized. Once all import workers are done, the parent
+    /// adopts their merged state, completing its corpus import, and `completion` is invoked on the
+    /// parent's queue.
     public func start(completion: @escaping () -> Void) {
         assert(
             parent.sync { parent.currentImportQueue } === importQueue,
             "The import queue must be the one of the corpus import scheduled on the parent")
 
-        let workers = (1...numWorkers).map(makeWorker)
+        // Creating an import worker and especially initializing it (which spawns its engine process)
+        // takes a while, so both happen concurrently for all import workers. Otherwise, the first
+        // import workers would already import for seconds before the last ones have even started.
+        let startTime = Date()
+        let workers = makeWorkersConcurrently()
         lock.sync { self.workers = workers }
 
         parent.sync {
@@ -104,16 +112,33 @@ public class ParallelCorpusImporter {
             scheduleStatisticsUpdates()
         }
 
+        // Each import worker is set up (and thereby initialized) and started on its own queue, so that
+        // all engine processes are spawned at the same time.
         let group = DispatchGroup()
+        let setUpGroup = DispatchGroup()
         for worker in workers {
             group.enter()
-            let hasJoined = worker.sync {
-                setUp(worker, onCompletion: { group.leave() })
+            setUpGroup.enter()
+            worker.async {
+                let hasJoined = self.setUp(worker, onCompletion: { group.leave() })
+                // The worker is set up at this point. Starting it already imports its first program,
+                // which must not count as set-up time. Leaving this group first also means that the
+                // set-up of all import workers is reported before the import can complete.
+                setUpGroup.leave()
+                if hasJoined {
+                    worker.start()
+                } else {
+                    group.leave()
+                }
             }
-            if hasJoined {
-                worker.async { worker.start() }
-            } else {
-                group.leave()
+        }
+
+        setUpGroup.notify(queue: lock) {
+            let duration = Date().timeIntervalSince(startTime)
+            self.parent.async {
+                self.logger.info(
+                    "Creating and initializing \(self.numWorkers) import workers took \(String(format: "%.2f", duration))s"
+                )
             }
         }
 
@@ -129,8 +154,20 @@ public class ParallelCorpusImporter {
         }
     }
 
+    /// Creates all import workers concurrently with the factory. Blocks until all of them are created.
+    private func makeWorkersConcurrently() -> [Fuzzer] {
+        var workers = [Fuzzer?](repeating: nil, count: numWorkers)
+        workers.withUnsafeMutableBufferPointer { buffer in
+            // Every iteration only writes its own element, so no synchronization is needed.
+            DispatchQueue.concurrentPerform(iterations: numWorkers) { index in
+                buffer[index] = makeWorker(index + 1)
+            }
+        }
+        return workers.map { $0! }
+    }
+
     /// Sets up the given import worker to import from the import queue. Must be called on the worker's
-    /// queue.
+    /// queue. This happens concurrently for all import workers.
     ///
     /// Returns false if the worker can't join the import because the queue was already depleted by the
     /// other import workers. In that case, the worker is shut down right away.

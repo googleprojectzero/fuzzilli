@@ -1233,6 +1233,8 @@ func startWorkers(withDelay: Bool = true) {
 }
 
 /// Creates a temporary import worker for a parallel corpus import.
+/// This is called concurrently for all import workers: it only reads the global configuration, and
+/// the shutdownGroup is thread-safe.
 func makeImportWorker(instanceId: Int) -> Fuzzer {
     let worker = makeFuzzer(with: makeWorkerConfig(instanceId: instanceId))
     // Like the regular workers, the import workers are part of the shutdownGroup, so that the

@@ -137,6 +137,8 @@ private class SlowScriptRunner: ScriptRunner {
         on parent: Fuzzer, importing queue: ThreadSafeImportQueue, numWorkers: Int,
         runner: ScriptRunner? = nil, referenceRunner: ScriptRunner? = nil
     ) -> [Fuzzer] {
+        // The import workers are created concurrently.
+        let workersLock = NSLock()
         var workers = [Fuzzer]()
         let importer = ParallelCorpusImporter(
             parent: parent, importQueue: queue, importMode: .full, numWorkers: numWorkers
@@ -144,7 +146,7 @@ private class SlowScriptRunner: ScriptRunner {
             let worker = makeMockFuzzer(
                 config: Configuration(logLevel: .error, instanceId: instanceId), runner: runner,
                 referenceRunner: referenceRunner, initialize: false)
-            workers.append(worker)
+            workersLock.withLock { workers.append(worker) }
             return worker
         }
 
