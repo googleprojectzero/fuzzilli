@@ -566,7 +566,61 @@ An alternative would be to initialize the main instance only after the import an
 - The N import engine processes are torn down and N regular worker engine processes are spawned afterwards, which adds a few seconds of startup time.
 - The regular workers only start after the import. As their corpus is complete at that point, they start immediately instead of waiting for `--workerDelay`.
 - During the import, the periodic statistics output mixes the global execution statistics of the import workers with the zero values of the idle main instance (e.g. corpus size and coverage), which are only meaningful once it has adopted the merged state; the import summary comes from the shared queue (see [Statistics](#statistics)).
-- Like in Design A, programs imported in parallel on different import workers can cover the same edges, so the merged corpus can be somewhat larger than after a sequential import.
+- Like in Design A, programs imported in parallel on different import workers can cover the same edges, so the merged corpus can be somewhat larger than after a sequential import. In the measurements below, it was about 44% larger (see [section 6](#6-design-b-performance-measurements)).
+
+### 6. Design B: Performance Measurements
+
+Measured with CL 2B on a 2 × 18-core Xeon Gold 6154 (36 physical cores, 72 hyperthreads), with a release build, the `v8` profile, the basic corpus and `--resume` on a corpus of 3,928 programs. The serial baseline is `--resume --jobs=1` without `--parallelImport`. Both sides use `--shutdownAfterImport`; the times are the wall time of the whole process.
+
+The measurements predate the follow-up CLs 2B.1–2B.3. Since then, the import workers have a `Statistics` module and hand their statistics to the main instance every 15 seconds (see [Statistics](#statistics)). The numbers below don't include this.
+
+#### Results
+| Configuration | Wall time | Speedup | Programs added | Programs not interesting |
+|---|---|---|---|---|
+| Serial | 630s | 1.0× | 2,690 | 1,233 |
+| `--parallelImport --jobs=1` | 619s | 1.0× | 2,738 | 1,188 |
+| `--parallelImport --jobs=8` | 108s | 5.8× | 3,709 | 215 |
+| `--parallelImport --jobs=16` | 64s | 9.8× | 3,820 | 103 |
+| `--parallelImport --jobs=32` | 43.5s | 14.5× | 3,867 | 56 |
+| `--parallelImport --jobs=48` | 38.4s | 16.4× | 3,849 | 61 |
+| `--parallelImport --jobs=64` | 39.7s | 15.9× | 3,711 | 136 |
+
+A debug build (5 runs per side, run-to-run variation below 1%) reaches 11.8× with 32 jobs (59s vs. 695s), as the fixed costs in Fuzzilli itself weigh more there.
+
+#### Why 32 Jobs Only Reach ~15×
+With 32 jobs, three roughly multiplicative factors account for the gap (32 / 1.34 / 1.17 / 1.42 ≈ 14.4×):
+1. **More work (1.34×):** Each import worker only checks for new coverage against its own coverage, so programs whose edges were already found by another worker are still considered interesting. Each interesting program costs at least 5 additional executions for the determinism check (`minAttempts` in `processMaybeInteresting`), while an uninteresting one costs a single execution. With 32 jobs, at least 23,263 executions are needed instead of 17,378. The effect already shows with 2 jobs and saturates from about 16 jobs on. It is also the reason for the larger merged corpus.
+2. **Slower executions under load (~1.17×):** The CPU time per execution stays at about 44ms up to 8 jobs, and grows to 46ms with 16 jobs, 50ms with 32, 55ms with 48 and 63ms with 64 jobs (shared physical cores, lower all-core turbo frequency, shared caches). Beyond 32 jobs, additional jobs gain almost nothing on this machine.
+3. **Fixed and serialized costs (~1.42×):** Of the 43.5s with 32 jobs, about 13s aren't spent on parallel import:
+   - main instance setup and startup tests: 4.4s (the serial import has these as well),
+   - ramp-up of the import workers: 6s, as they are created and initialized one after another at about 0.2s each (3s with 16 jobs, 13s with 64 jobs),
+   - tail until the last import worker is done: about 2s,
+   - merging the states (0.4s) and adopting the merged state, which persists all programs at once: about 2.8s in total,
+   - shutdown: about 1.5s.
+
+`--parallelImport --jobs=1` is as fast as the serial import, so the import workers themselves add no overhead.
+
+#### Influence of the Corpus Size
+Measured on random subsets of the same corpus with 32 jobs:
+
+| Corpus | Serial | Parallel | Speedup | Executions parallel / serial |
+|---|---|---|---|---|
+| 25% (980 programs) | 194s | 20s | 9.6× | 1.09 |
+| 50% (1,963 programs) | 352s | 27s | 13.2× | 1.20 |
+| 100% (3,928 programs) | 630s | 43.5s | 14.5× | 1.34 |
+
+The parallel import takes roughly 10s plus 33s per full corpus, so the fixed costs weigh less with a larger corpus. However, the overhead from factor 1 grows with the corpus size: the serial import gets cheaper per program as the coverage saturates (more programs are rejected after a single execution), while the import workers still accept almost all programs. In the steady state, 32 import workers execute about 27× as many programs per second as a single instance (32 / 1.17). Without any fixed costs but with the additional work of factor 1, the speedup is therefore limited to about 20× on this machine. A larger corpus alone won't get close to 30×.
+
+#### Options for Improvement
+**Option 1: Concurrent creation and initialization of the import workers.** `ParallelCorpusImporter.start()` creates all import workers with the factory (`makeImportWorker`, i.e. `makeFuzzer`) and then sets up and initializes them one after another on the calling thread (`worker.sync { setUp(...) }`, which calls `worker.initialize()` and thereby spawns the engine process). Instead, each import worker could be created, set up and started on its own queue (e.g. with `DispatchQueue.concurrentPerform` or by dispatching the whole sequence to the worker's queue), so that all engine processes start at the same time. This requires `makeFuzzer` and the factory to be safe to call concurrently (e.g. the shared `shutdownGroup` and global state in `main.swift`). Expected gain: about 5s with 32 jobs (roughly 14.5× → 16–17×), and more with more jobs. The regular workers that start after the import are also created one after another in `startWorkers()`, which could be parallelized the same way.
+
+**Option 2: Share the coverage between the import workers.** Each `ProgramCoverageEvaluator` keeps its own `virgin_bits` bitmap in its libcoverage context (`bitmap_size` bytes, about 250KB for the 2M edges of d8), which is only merged after the import. If the import workers shared the knowledge of already found edges, a program whose edges were already found by another worker would be rejected after a single execution, without the determinism check, like in the serial import. This addresses factor 1 and the larger corpus. Possible variants:
+- *Shared atomic bitmap:* The import workers additionally check new edges against a global bitmap of found edges that is shared by all of them. Edges are only claimed in the global bitmap after the determinism check succeeded, and a program is only added if it still claims at least one edge (with an atomic test-and-set per edge). Claiming edges earlier (before the determinism check) would require releasing them again if the program is discarded, and could lose edges that another worker skipped in the meantime. Programs that run concurrently on different workers and find the same edges are still both checked for determinism, but only the first one is added.
+- *Periodic synchronization:* Each import worker periodically (e.g. after every program, or every N programs) clears the edges from its own `virgin_bits` that were found by others in the meantime, by combining its bitmap with a shared bitmap behind a lock. This is cheaper on the hot path and needs no changes to the evaluation in libcoverage, but is approximate: edges found by others since the last synchronization still count as new.
+
+Both variants only apply to the import workers (and only with `--parallelImport`), so the regular fuzzing is unaffected. The merged coverage after the import stays the same (the union of all found edges). The order of the programs matters more than today: with a shared bitmap, the first program to claim an edge wins, like in the serial import, but which program that is depends on the scheduling of the workers. The upper bound for the speedup then approaches the throughput ratio (about 27× with 32 jobs on this machine, minus the remaining fixed costs).
+
+Further, smaller levers: choosing a job count that matches the number of physical cores (more jobs mostly add contention and ramp-up time), and persisting the merged programs faster during the adoption.
 
 ---
 
@@ -654,7 +708,7 @@ Zero-impact refactorings (B1–B4) and a statistics fix (B5) that make the Desig
   - **Flag Protection:** In `main.swift`, run the helper between the main instance's startup tests and `fuzzer.start()` only if `--parallelImport` is enabled and a corpus import is scheduled, and start the regular workers without delay afterwards. Otherwise, the startup sequence is exactly as before.
   - **Statistics Output:** Suspend the periodic statistics output of `TerminalUI` while the parallel import runs, and resume it afterwards (see [Statistics](#statistics), item 1). Reverted by 2B.3.
   - **Side-by-Side Testing:** Unit tests in `ParallelCorpusImporterTests.swift` with mock fuzzers verify that N import workers import from a shared queue and that the idle parent adopts their merged state (transitioning to `.fuzzing` and dispatching `InterestingProgramFound` for all programs), that import workers that can't join the import anymore are shut down, that crashes found during the import reach the parent, and that merging deduplicates programs. The synchronization of the regular workers with the main instance is covered by `ThreadSyncTests.swift`.
-  - **Not yet verified:** an end-to-end run with a real target engine (part of the comparison with CL 2A, and of CL 6).
+  - **End-to-end runs with a real target engine:** see the measurements in [section 6](#6-design-b-performance-measurements).
 
 #### Follow-up CLs 2B.1–2B.3
 Small, independent improvements on top of CL 2B, each on its own branch:
