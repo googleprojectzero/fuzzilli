@@ -74,6 +74,9 @@ public protocol Execution {
     var stderr: String { get }
     var fuzzout: String { get }
     var execTime: TimeInterval { get }
+    /// For a crash in a REPRL target: the last scripts that the crashed process ran, oldest
+    /// first, ending with the script that crashed. Empty if not recorded.
+    var reprlHistory: [String] { get }
 }
 
 /// Struct to capture result of exection in differential mode
@@ -83,6 +86,7 @@ struct DiffExecution: Execution {
     let stdout: String
     let stderr: String
     let fuzzout: String
+    let reprlHistory: [String] = []
 
     private init(
         outcome: ExecutionOutcome,

@@ -117,4 +117,12 @@ const char* reprl_fetch_fuzzout(struct reprl_context* ctx);
 /// @return A string pointer which is owned by the REPRL context and thus should not be freed by the caller
 const char* reprl_get_last_error(struct reprl_context* ctx);
 
+/// Returns the number of child processes that the given context has spawned so far.
+///
+/// A script ran in a new child process if this number changed during its reprl_execute call.
+///
+/// @param ctx The REPRL context
+/// @return The number of spawned child processes
+uint64_t reprl_get_spawn_count(struct reprl_context* ctx);
+
 #endif

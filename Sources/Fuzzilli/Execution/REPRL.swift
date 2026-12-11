@@ -44,12 +44,20 @@ public class REPRL: ComponentBase, ScriptRunner {
     /// future executions. This is only used if diagnostics mode is enabled.
     private var scriptBuffer = String()
 
+    /// The last scripts that the current child process ran, oldest first. A crash that occurs
+    /// only after earlier scripts ran in the same process can be reproduced from them.
+    private var history: RingBuffer<String>
+
+    /// The spawn count of the REPRL context when `history` was last updated.
+    private var historySpawnCount: UInt64 = 0
+
     public init(
         executable: String, processArguments: [String], processEnvironment: [String: String],
-        maxExecsBeforeRespawn: Int
+        maxExecsBeforeRespawn: Int, maxHistorySize: Int = 0
     ) {
         self.processArguments = [executable] + processArguments
         self.maxExecsBeforeRespawn = maxExecsBeforeRespawn
+        self.history = RingBuffer(maxSize: maxHistorySize)
         super.init(name: "REPRL")
 
         for (key, value) in processEnvironment {
@@ -159,6 +167,7 @@ public class REPRL: ComponentBase, ScriptRunner {
             return execution
         }
         recentlyFailedExecutions = 0
+        recordInHistory(script)
 
         if RIFEXITED(status) != 0 {
             let code = REXITSTATUS(status)
@@ -169,6 +178,7 @@ public class REPRL: ComponentBase, ScriptRunner {
             }
         } else if RIFSIGNALED(status) != 0 {
             execution.outcome = .crashed(Int(RTERMSIG(status)))
+            execution.reprlHistory = Array(history)
         } else if RIFTIMEDOUT(status) != 0 {
             execution.outcome = .timedOut
         } else {
@@ -177,6 +187,18 @@ public class REPRL: ComponentBase, ScriptRunner {
         execution.execTime = Double(execTime) / 1_000_000
 
         return execution
+    }
+
+    /// Appends a script that the child process ran to `history`. If the script ran in a new child
+    /// process, the history of the previous process is discarded first.
+    private func recordInHistory(_ script: String) {
+        guard history.maxSize > 0 else { return }
+        let spawnCount = reprl_get_spawn_count(reprlContext)
+        if spawnCount != historySpawnCount {
+            history.removeAll()
+            historySpawnCount = spawnCount
+        }
+        history.append(script)
     }
 }
 
@@ -190,6 +212,7 @@ class REPRLExecution: Execution {
 
     var outcome = ExecutionOutcome.succeeded
     var execTime: TimeInterval = 0
+    var reprlHistory = [String]()
 
     init(from reprl: REPRL) {
         self.reprl = reprl

@@ -146,6 +146,8 @@ if args["-h"] != nil || args["--help"] != nil || args.numPositionalArguments != 
             --wasm-opt-path=path         : Path to the wasm-opt binary to enable Binaryen Wasm generation.
             --forDifferentialFuzzing     : Enable additional features for better support of external differential fuzzing.
             --bundle                     : Generate bundles containing multiple JS scripts and modules
+            --reprlBundleHistory=n       : Remember the last n scripts that the target process ran, to reproduce crashes that only occur
+                                           after earlier scripts (default: 0, which disables it; otherwise at least 2).
 
         """)
     exit(0)
@@ -341,6 +343,11 @@ if let unknownFeature = wasmFeaturesRaw.first(where: { !validWasmFeatures.contai
 let enableCustomDescriptors = enableWasm && wasmFeaturesRaw.contains("custom-descriptors")
 let wasmOptPath = args["--wasm-opt-path"]
 let generateBundle = args.has("--bundle")
+let reprlBundleHistory = args.int(for: "--reprlBundleHistory") ?? 0
+// A history of only the crashing script can't reproduce a crash that needs earlier scripts.
+if reprlBundleHistory < 0 || reprlBundleHistory == 1 {
+    configError("--reprlBundleHistory must be 0 or at least 2")
+}
 let forDifferentialFuzzing = args.has("--forDifferentialFuzzing")
 
 var timeout: Timeout
@@ -737,7 +744,8 @@ if !wasmFeaturesRaw.isEmpty && !enableWasm {
 }
 
 func makeFuzzer(with configuration: Configuration) -> Fuzzer {
-    let createRunner = { (baseArgs: [String], forReferenceRunner: Bool) -> REPRL in
+    let createRunner = {
+        (baseArgs: [String], forReferenceRunner: Bool, maxHistorySize: Int) -> REPRL in
         let finalArgs =
             baseArgs
             + configuration.getInstanceSpecificArguments(forReferenceRunner: forReferenceRunner)
@@ -747,19 +755,20 @@ func makeFuzzer(with configuration: Configuration) -> Fuzzer {
             executable: jsShellPath,
             processArguments: finalArgs,
             processEnvironment: profile.processEnv,
-            maxExecsBeforeRespawn: profile.maxExecsBeforeRespawn
+            maxExecsBeforeRespawn: profile.maxExecsBeforeRespawn,
+            maxHistorySize: maxHistorySize
         )
     }
 
     // A script runner to execute JavaScript code in an instrumented JS engine.
-    let runner = createRunner(jsShellArguments, false)
+    let runner = createRunner(jsShellArguments, false, reprlBundleHistory)
 
     // A script runner used to verify that the samples are indeed differential samples.
     let referenceRunner: REPRL? = {
         guard profile.isDifferential, let refArgs = profile.processArgsReference else {
             return nil
         }
-        return createRunner(refArgs, true)
+        return createRunner(refArgs, true, 0)
     }()
 
     /// The mutation fuzzer responsible for mutating programs from the corpus and evaluating the outcome.

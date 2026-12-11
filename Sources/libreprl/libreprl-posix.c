@@ -109,6 +109,9 @@ struct reprl_context {
     // PID of the child process. Will be zero if no child process is currently running.
     pid_t pid;
 
+    // The number of child processes spawned so far.
+    uint64_t spawn_count;
+
     // Arguments and environment for the child process.
     char** argv;
     char** envp;
@@ -274,6 +277,7 @@ static int reprl_spawn_child(struct reprl_context* ctx)
         return reprl_error(ctx, "Failed to fork: %s", strerror(errno));
     }
     ctx->pid = pid;
+    ctx->spawn_count++;
 
     char helo[5] = { 0 };
     if (read(ctx->ctrl_in, helo, 4) != 4) {
@@ -508,6 +512,11 @@ const char* reprl_fetch_stderr(struct reprl_context* ctx)
 const char* reprl_get_last_error(struct reprl_context* ctx)
 {
     return ctx->last_error;
+}
+
+uint64_t reprl_get_spawn_count(struct reprl_context* ctx)
+{
+    return ctx->spawn_count;
 }
 
 #endif

@@ -106,6 +106,9 @@ struct reprl_context {
     // PID of the child process. Will be zero if no child process is currently running.
     HANDLE hChild;
 
+    // The number of child processes spawned so far.
+    uint64_t spawn_count;
+
     // Arguments and environment for the child process.
     char** argv;
     char** envp;
@@ -246,6 +249,7 @@ static int reprl_spawn_child(struct reprl_context* ctx)
     // We require the following services:
     // PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE
     ctx->hChild = pi.hProcess;
+    ctx->spawn_count++;
 
     DWORD dwResult;
     char buffer[5] = {0};
@@ -409,6 +413,11 @@ const char* reprl_fetch_stderr(struct reprl_context* ctx)
 const char* reprl_get_last_error(struct reprl_context* ctx)
 {
     return ctx->last_error;
+}
+
+uint64_t reprl_get_spawn_count(struct reprl_context* ctx)
+{
+    return ctx->spawn_count;
 }
 
 #endif

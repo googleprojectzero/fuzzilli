@@ -22,6 +22,7 @@ struct MockExecution: Execution {
     let stderr: String
     let fuzzout: String
     let execTime: TimeInterval
+    let reprlHistory: [String] = []
 }
 
 class MockScriptRunner: ScriptRunner {
