@@ -70,6 +70,46 @@ private class SlowScriptRunner: ScriptRunner {
     }
 }
 
+/// A script runner that blocks in `initialize(with:)` until it is allowed to finish, which pauses
+/// the set-up of its import worker. Otherwise, it behaves like the wrapped runner, after an
+/// optional delay per execution.
+private class BlockingInitScriptRunner: ScriptRunner {
+    var processArguments: [String] = []
+    var env: [(String, String)] = []
+    private let base: ScriptRunner
+    private let delay: TimeInterval
+    private let onInitEntered: () -> Void
+    private let allowInitToFinish: DispatchSemaphore
+
+    init(
+        wrapping base: ScriptRunner = MockScriptRunner(), delay: TimeInterval = 0,
+        onInitEntered: @escaping () -> Void, allowInitToFinish: DispatchSemaphore
+    ) {
+        self.base = base
+        self.delay = delay
+        self.onInitEntered = onInitEntered
+        self.allowInitToFinish = allowInitToFinish
+    }
+
+    func run(_ script: String, withTimeout timeout: UInt32) -> Execution {
+        if delay > 0 {
+            Thread.sleep(forTimeInterval: delay)
+        }
+        return base.run(script, withTimeout: timeout)
+    }
+
+    func setEnvironmentVariable(_ key: String, to value: String) {}
+
+    func initialize(with fuzzer: Fuzzer) {
+        onInitEntered()
+        allowInitToFinish.wait()
+    }
+
+    var isInitialized: Bool {
+        return true
+    }
+}
+
 @Suite struct ParallelCorpusImporterTests {
     private static let baseFuzzer = makeMockFuzzer()
 
@@ -352,6 +392,145 @@ private class SlowScriptRunner: ScriptRunner {
         let files = try FileManager.default.contentsOfDirectory(atPath: excludedDir.path)
         #expect(
             files.sorted() == ["program_\(wasmProgram.id).fzil", "program_\(wasmProgram.id).js"])
+    }
+
+    @Test func testStatisticsUpdateDuringWorkerSetUp() {
+        let programs = makePrograms(10)
+        let (parent, queue, counts) = makeParent(importing: programs)
+        let isInInit = DispatchSemaphore(value: 0)
+        let allowInitToFinish = DispatchSemaphore(value: 0)
+
+        // The first import worker blocks while it is initialized, the second one doesn't.
+        let workersLock = NSLock()
+        var secondWorker: Fuzzer? = nil
+        let importer = ParallelCorpusImporter(
+            parent: parent, importQueue: queue, importMode: .full, numWorkers: 2
+        ) { instanceId in
+            let config = Configuration(logLevel: .error, instanceId: instanceId)
+            if instanceId == 1 {
+                let runner = BlockingInitScriptRunner(
+                    onInitEntered: { isInInit.signal() }, allowInitToFinish: allowInitToFinish)
+                return makeMockFuzzer(config: config, runner: runner, initialize: false)
+            }
+            let worker = makeMockFuzzer(config: config, initialize: false)
+            workersLock.withLock { secondWorker = worker }
+            return worker
+        }
+        let done = DispatchSemaphore(value: 0)
+        importer.start { done.signal() }
+        #expect(isInInit.wait(timeout: .now() + 10) == .success)
+
+        // Hand the statistics to the parent while the first import worker is still being set up.
+        importer.updateStatistics()
+        workersLock.withLock { secondWorker }?.sync {}
+        parent.sync {}
+
+        allowInitToFinish.signal()
+        #expect(done.wait(timeout: .now() + 60) == .success)
+        parent.sync {
+            #expect(parent.corpus.size == programs.count)
+            #expect(counts.completedImports == 1)
+            #expect(counts.connectedNodes == counts.disconnectedNodes)
+        }
+    }
+
+    @Test func testParentShutdownDuringWorkerSetUp() {
+        typealias CoverageWritingRunner = DeterministicCoverageTests.CoverageWritingRunner
+
+        let programs = makePrograms(20)
+        let (parent, queue, counts) = makeParent(importing: programs)
+        let numWorkers = 2
+        let isInInit = DispatchSemaphore(value: 0)
+        let allowInitToFinish = DispatchSemaphore(value: 0)
+        let isShutDown = DispatchSemaphore(value: 0)
+        let reasonsLock = NSLock()
+        var shutdownReasons = [ShutdownReason]()
+
+        // All import workers block while they are initialized. They use a real coverage evaluator,
+        // which must not be initialized after it was shut down, and slow executions, so that they
+        // can't complete the import before the shutdown of the parent reaches them.
+        let importer = ParallelCorpusImporter(
+            parent: parent, importQueue: queue, importMode: .full, numWorkers: numWorkers
+        ) { instanceId in
+            let coverageRunner = CoverageWritingRunner()
+            let evaluator = ProgramCoverageEvaluator(runner: coverageRunner)
+            coverageRunner.sharedMemory = evaluator.sharedMemory
+            let runner = BlockingInitScriptRunner(
+                wrapping: coverageRunner, delay: 0.1, onInitEntered: { isInInit.signal() },
+                allowInitToFinish: allowInitToFinish)
+            let worker = makeMockFuzzer(
+                config: Configuration(logLevel: .error, instanceId: instanceId), runner: runner,
+                evaluator: evaluator, initialize: false)
+            worker.sync {
+                worker.registerEventListener(for: worker.events.ShutdownComplete) { reason in
+                    reasonsLock.withLock { shutdownReasons.append(reason) }
+                    isShutDown.signal()
+                }
+            }
+            return worker
+        }
+        importer.start {}
+        for _ in 0..<numWorkers {
+            #expect(isInInit.wait(timeout: .now() + 10) == .success)
+        }
+
+        // The parent shuts down while the import workers are still being set up.
+        parent.sync { parent.shutdown(reason: .userInitiated) }
+        for _ in 0..<numWorkers {
+            allowInitToFinish.signal()
+        }
+
+        // The import workers complete their set-up and are then shut down as well. The import is
+        // aborted.
+        for _ in 0..<numWorkers {
+            #expect(isShutDown.wait(timeout: .now() + 10) == .success)
+        }
+        #expect(reasonsLock.withLock { shutdownReasons } == [.parentShutdown, .parentShutdown])
+        #expect(!queue.isEmpty)
+        #expect(parent.sync { counts.completedImports } == 0)
+    }
+
+    @Test func testStoppedWorkerIsNotSetUp() {
+        let programs = makePrograms(10)
+        let (parent, queue, _) = makeParent(importing: programs)
+        let isFinished = DispatchSemaphore(value: 0)
+
+        // The second import worker is stopped before the importer sets it up, as if the parent had
+        // shut down at that point.
+        let workersLock = NSLock()
+        var stoppedWorker: Fuzzer? = nil
+        let importer = ParallelCorpusImporter(
+            parent: parent, importQueue: queue, importMode: .full, numWorkers: 2
+        ) { instanceId in
+            let worker = makeMockFuzzer(
+                config: Configuration(logLevel: .error, instanceId: instanceId), initialize: false)
+            worker.sync {
+                if instanceId == 1 {
+                    worker.registerEventListener(for: worker.events.ShutdownComplete) { _ in
+                        isFinished.signal()
+                    }
+                } else {
+                    worker.shutdown(reason: .parentShutdown)
+                }
+            }
+            if instanceId != 1 {
+                workersLock.withLock { stoppedWorker = worker }
+            }
+            return worker
+        }
+        importer.start {}
+
+        // The other import worker isn't affected.
+        #expect(isFinished.wait(timeout: .now() + 10) == .success)
+        #expect(queue.isEmpty)
+
+        // The stopped import worker wasn't initialized, which could crash (e.g. its coverage
+        // evaluator has released its shared memory). This runs after its skipped set-up.
+        if let worker = workersLock.withLock({ stoppedWorker }) {
+            #expect(!worker.sync { worker.isInitialized })
+        } else {
+            Issue.record("The second import worker wasn't created")
+        }
     }
 
     @Test func testMergeStatesDeduplicatesPrograms() throws {

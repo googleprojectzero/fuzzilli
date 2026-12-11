@@ -114,6 +114,12 @@ public class ParallelCorpusImporter {
 
         // Each import worker is set up (and thereby initialized) and started on its own queue, so that
         // all engine processes are spawned at the same time.
+        //
+        // If the parent shuts down while the import workers are being set up, the listener above
+        // enqueues their shutdown behind their set-up, so they are first set up and then shut down.
+        // Should an import worker be stopped before its set-up, the set-up is skipped, as
+        // `Fuzzer.async` doesn't run anything on a stopped instance: a stopped worker must not be
+        // initialized anymore. Either way, the import is aborted and never completes.
         let group = DispatchGroup()
         let setUpGroup = DispatchGroup()
         for worker in workers {
@@ -240,9 +246,10 @@ public class ParallelCorpusImporter {
         for worker in workers {
             let workerId = worker.id
             // Skipped if the worker has already shut down. If it shuts down afterwards, its final
-            // statistics follow on the parent's queue.
+            // statistics follow on the parent's queue. A worker also has no statistics yet if it
+            // isn't set up, which only happens if this runs before its set-up was enqueued.
             worker.async {
-                let statistics = Statistics.instance(for: worker)!.compute()
+                guard let statistics = Statistics.instance(for: worker)?.compute() else { return }
                 parent.async {
                     Statistics.instance(for: parent)?.importData(statistics, from: workerId)
                 }
