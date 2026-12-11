@@ -1840,11 +1840,16 @@ public let CodeGenerators: [CodeGenerator] = [
                 if randomParameters.parameters.hasRestParameter && probability(0.2) {
                     b.getProperty("length", of: instr.innerOutputs.last!)
                 }
+                // Hide the function inside its body, so that the body cannot reassign it. That
+                // would lose the function's signature, and calling the function at the end would
+                // no longer be typed as producing a generator object.
+                b.hide(instr.output)
                 b.runtimeData.push("generatorFunction", instr.output)
             },
             GeneratorStub(
                 "GeneratorFunctionEndGenerator",
-                inContext: .single([.generatorFunction, .subroutine, .javascript])
+                inContext: .single([.generatorFunction, .subroutine, .javascript]),
+                produces: [.jsGenerator]
             ) { b in
                 if probability(0.5) {
                     b.yield(b.randomJsVariable())
@@ -1857,8 +1862,12 @@ public let CodeGenerators: [CodeGenerator] = [
                 b.doReturn(b.randomJsVariable())
                 b.emit(EndGeneratorFunction())
                 let f = b.runtimeData.pop("generatorFunction")
+                b.unhide(f)
                 // Calling the generator function doesn't execute the body yet, so no guard needed.
-                b.callFunction(f, withArgs: b.randomArguments(forCalling: f))
+                let generator = b.callFunction(f, withArgs: b.randomArguments(forCalling: f))
+                guard b.type(of: generator).Is(.jsGenerator) else {
+                    fatalError("Calling a generator function didn't produce a generator object")
+                }
             },
         ]),
 
@@ -2280,6 +2289,31 @@ public let CodeGenerators: [CodeGenerator] = [
                 {
                     b.callMethod("return", on: it, guard: true)
                 })
+        }
+    },
+
+    CodeGenerator("ManualGeneratorIterationGenerator", inputs: .required(.jsGenerator)) {
+        b, generator in
+        let steps = Int.random(in: 1...5)
+        for _ in 0..<steps {
+            // The argument of next() becomes the value of the yield expression inside the
+            // generator, the arguments of return() and throw() are returned or thrown at it.
+            let arguments = probability(0.5) ? [b.randomJsVariable()] : []
+            // Mostly call next(), since return() and throw() complete the generator, after which
+            // the remaining steps operate on a completed generator.
+            if probability(0.8) {
+                // Resuming the generator runs its body, which might throw.
+                b.callMethod(
+                    "next", on: generator, withArgs: arguments, guard: probability(0.5))
+            } else if probability(0.5) {
+                // return() runs the finally blocks, which might throw.
+                b.callMethod(
+                    "return", on: generator, withArgs: arguments, guard: probability(0.5))
+            } else {
+                // throw() rethrows the exception unless the generator catches it, so always
+                // guard it.
+                b.callMethod("throw", on: generator, withArgs: arguments, guard: true)
+            }
         }
     },
 

@@ -249,6 +249,7 @@ public let codeGeneratorWeights = [
     "IteratorFromIterableGenerator":            1,
     "ArrayOfIterablesGenerator":                1,
     "ManualIterationGenerator":                 1,
+    "ManualGeneratorIterationGenerator":        1,
     "IteratorZipGenerator":                     1,
     "IteratorZipKeyedGenerator":                1,
     "IteratorChunkingGenerator":                1,
