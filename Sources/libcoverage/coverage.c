@@ -360,3 +360,34 @@ void cov_reset_state(struct cov_context* context) {
     context->found_edges = 0;
 }
 
+uint32_t cov_filter_shared_edges(const uint8_t* shared_bits, uint32_t* edges, uint32_t num_edges)
+{
+    assert(shared_bits != NULL && (edges != NULL || num_edges == 0));
+    uint32_t remaining = 0;
+    for (uint32_t i = 0; i < num_edges; i++) {
+        uint32_t index = edges[i];
+        assert(index < MAX_EDGES);
+        uint8_t byte = __atomic_load_n(&shared_bits[index / 8], __ATOMIC_RELAXED);
+        if (((byte >> (index % 8)) & 0x1) == 0) {
+            edges[remaining++] = index;
+        }
+    }
+    return remaining;
+}
+
+uint32_t cov_claim_shared_edges(uint8_t* shared_bits, uint32_t* edges, uint32_t num_edges)
+{
+    assert(shared_bits != NULL && (edges != NULL || num_edges == 0));
+    uint32_t remaining = 0;
+    for (uint32_t i = 0; i < num_edges; i++) {
+        uint32_t index = edges[i];
+        assert(index < MAX_EDGES);
+        uint8_t mask = (uint8_t)(1u << (index % 8));
+        uint8_t previous = __atomic_fetch_or(&shared_bits[index / 8], mask, __ATOMIC_SEQ_CST);
+        if ((previous & mask) == 0) {
+            edges[remaining++] = index;
+        }
+    }
+    return remaining;
+}
+

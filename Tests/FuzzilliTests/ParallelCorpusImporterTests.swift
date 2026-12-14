@@ -139,11 +139,15 @@ private class BlockingInitScriptRunner: ScriptRunner {
         var disconnectedNodes = 0
     }
 
-    /// Creates an initialized parent with a corpus import of the given programs scheduled on it.
-    private func makeParent(importing programs: [Program]) -> (
+    /// Creates an initialized parent with a corpus import of the given programs scheduled on it. By
+    /// default, the parent is a mock fuzzer, which must not be initialized if given.
+    private func makeParent(
+        importing programs: [Program], importMode: CorpusImportMode = .full, fuzzer: Fuzzer? = nil
+    ) -> (
         Fuzzer, ThreadSafeImportQueue, EventCounts
     ) {
-        let parent = makeMockFuzzer(config: Configuration(logLevel: .error), initialize: false)
+        let parent =
+            fuzzer ?? makeMockFuzzer(config: Configuration(logLevel: .error), initialize: false)
         let queue = ThreadSafeImportQueue(programs)
         let counts = EventCounts()
         parent.sync {
@@ -166,26 +170,31 @@ private class BlockingInitScriptRunner: ScriptRunner {
             parent.registerEventListener(for: parent.events.ChildNodeDisconnected) { _ in
                 counts.disconnectedNodes += 1
             }
-            parent.scheduleCorpusImport(queue, importMode: .full)
+            parent.scheduleCorpusImport(queue, importMode: importMode)
             parent.initialize()
         }
         return (parent, queue, counts)
     }
 
     /// Runs a parallel import of the given queue on the given parent and returns the import workers.
+    /// By default, these are mock fuzzers with the given runners.
     private func runParallelImport(
         on parent: Fuzzer, importing queue: ThreadSafeImportQueue, numWorkers: Int,
-        runner: ScriptRunner? = nil, referenceRunner: ScriptRunner? = nil
+        importMode: CorpusImportMode = .full, runner: ScriptRunner? = nil,
+        referenceRunner: ScriptRunner? = nil, makeWorker: ((Configuration) -> Fuzzer)? = nil
     ) -> [Fuzzer] {
         // The import workers are created concurrently.
         let workersLock = NSLock()
         var workers = [Fuzzer]()
         let importer = ParallelCorpusImporter(
-            parent: parent, importQueue: queue, importMode: .full, numWorkers: numWorkers
+            parent: parent, importQueue: queue, importMode: importMode, numWorkers: numWorkers
         ) { instanceId in
-            let worker = makeMockFuzzer(
-                config: Configuration(logLevel: .error, instanceId: instanceId), runner: runner,
-                referenceRunner: referenceRunner, initialize: false)
+            let config = Configuration(logLevel: .error, instanceId: instanceId)
+            let worker =
+                makeWorker?(config)
+                ?? makeMockFuzzer(
+                    config: config, runner: runner, referenceRunner: referenceRunner,
+                    initialize: false)
             workersLock.withLock { workers.append(worker) }
             return worker
         }
@@ -530,6 +539,82 @@ private class BlockingInitScriptRunner: ScriptRunner {
             #expect(!worker.sync { worker.isInitialized })
         } else {
             Issue.record("The second import worker wasn't created")
+        }
+    }
+
+    @Test func testImportWorkersShareFoundEdges() {
+        typealias CoverageWritingRunner = DeterministicCoverageTests.CoverageWritingRunner
+
+        // All programs of a group hit the same edge, which the programs of the other groups don't
+        // hit. The programs of a group are next to each other in the import queue, so that
+        // different import workers import them at the same time.
+        let numGroups = 10
+        let programsPerGroup = 4
+        var edgesOfMarker = [String: [UInt32]]()
+        var programs = [Program]()
+        var groupOfProgram = [UUID: Int]()
+        for group in 0..<numGroups {
+            let marker = "group\(group)_"
+            edgesOfMarker[marker] = [UInt32(100 + group)]
+            let programsOfGroup = makePrograms(
+                programsPerGroup, firstValue: group * programsPerGroup, marker: marker)
+            programsOfGroup.forEach { groupOfProgram[$0.id] = group }
+            programs += programsOfGroup
+        }
+        // An edge that no imported program hits.
+        edgesOfMarker["unseen_"] = [500]
+
+        // The parent and the import workers evaluate the real coverage, which the runner writes
+        // like an instrumented engine. Executions take a moment, so that all import workers take
+        // part in the import.
+        func makeInstance(_ config: Configuration) -> Fuzzer {
+            let runner = CoverageWritingRunner()
+            runner.edgesOfMarker = edgesOfMarker
+            runner.delay = 0.005
+            let evaluator = ProgramCoverageEvaluator(runner: runner)
+            runner.sharedMemory = evaluator.sharedMemory
+            return makeMockFuzzer(
+                config: config, runner: runner, evaluator: evaluator, initialize: false)
+        }
+
+        let importMode = CorpusImportMode.interestingOnly(shouldMinimize: false)
+        let (parent, queue, counts) = makeParent(
+            importing: programs, importMode: importMode,
+            fuzzer: makeInstance(Configuration(logLevel: .error)))
+        let workers = runParallelImport(
+            on: parent, importing: queue, numWorkers: 4, importMode: importMode,
+            makeWorker: makeInstance)
+        #expect(workers.count == 4)
+
+        // The first import worker to find the edge of a group imports its program. The others
+        // reject their programs of that group, even if they have found the edge at the same time.
+        // Without sharing the found edges, every import worker would import a program of every
+        // group that it comes across.
+        let statistics = queue.statistics
+        #expect(statistics.numberOfProgramsProcessedSoFar == programs.count)
+        #expect(statistics.numberOfProgramsThatWereImport == numGroups)
+        #expect(
+            statistics.numberOfProgramsNotImportedBecauseUninteresting
+                == programs.count - numGroups)
+
+        parent.sync {
+            // The merged corpus has one program per group.
+            let importedGroups = parent.corpus.allPrograms().map { groupOfProgram[$0.id] }
+            #expect(importedGroups.count == numGroups)
+            #expect(Set(importedGroups) == Set((0..<numGroups).map { $0 }))
+            #expect(counts.interestingPrograms == numGroups)
+            #expect(counts.completedImports == 1)
+
+            // The parent adopted the merged coverage: the edges of all groups are found, others
+            // not.
+            for program in programs {
+                let execution = parent.execute(program, purpose: .fuzzing)
+                #expect(parent.evaluator.evaluate(execution) == nil)
+            }
+            let unseenProgram = makePrograms(1, firstValue: programs.count, marker: "unseen_")[0]
+            let aspects = parent.evaluator.evaluate(
+                parent.execute(unseenProgram, purpose: .fuzzing))
+            #expect((aspects as? CovEdgeSet)?.getNewEdges() == [500])
         }
     }
 

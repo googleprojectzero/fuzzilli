@@ -99,4 +99,16 @@ void cov_intersect_current_bitmap(struct cov_context* context, uint8_t* dst);
 void cov_clear_edge_data(struct cov_context* context, uint32_t index);
 void cov_reset_state(struct cov_context* context);
 
+// Functions for a bitmap of found edges that is shared by multiple contexts, which may be used on
+// different threads. Unlike in virgin_bits, a set bit means that the edge was found. The bitmap must
+// be zero-initialized and large enough for all edges (at most SHM_SIZE bytes). All accesses are atomic.
+
+// Removes the edges that are already found in the shared bitmap from the given edges and returns the
+// number of remaining edges.
+uint32_t cov_filter_shared_edges(const uint8_t* shared_bits, uint32_t* edges, uint32_t num_edges);
+// Atomically marks the given edges as found in the shared bitmap. Edges that were already marked,
+// i.e. that someone else found first, are removed from the given edges. Returns the number of
+// remaining edges, which are the ones that the caller found first.
+uint32_t cov_claim_shared_edges(uint8_t* shared_bits, uint32_t* edges, uint32_t num_edges);
+
 #endif

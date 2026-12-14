@@ -60,6 +60,12 @@ public class CovEdgeSet: ProgramAspects {
         return true
     }
 
+    /// Drops all but the first `count` edges.
+    fileprivate func keepFirst(_ count: UInt32) {
+        precondition(count <= self.numEdges)
+        self.numEdges = count
+    }
+
     // Updates the internal state to match the provided collection
     fileprivate func setEdges<T: Collection>(_ collection: T) where T.Element == UInt32 {
         precondition(collection.count <= self.count)
@@ -89,6 +95,29 @@ public final class CoverageBitmap {
     }
 }
 
+/// A bitmap of the edges found by a group of evaluators, which can belong to fuzzer instances on
+/// different threads.
+///
+/// Evaluators sharing such a bitmap only consider an edge as new if no other evaluator of the group
+/// has found it yet, see `ProgramCoverageEvaluator.sharedCoverage`. All accesses to the bitmap are
+/// atomic (in libcoverage), so it can be used concurrently without further synchronization.
+public final class SharedCoverageBitmap: @unchecked Sendable {
+    fileprivate let bits: UnsafeMutablePointer<UInt8>
+
+    public init() {
+        // The number of edges of the target is only known once an evaluator is initialized, so the
+        // bitmap has the maximum size. Its unused part is never touched.
+        guard let rawBits = calloc(1, Int(SHM_SIZE)) else {
+            fatalError("Failed to allocate the shared coverage bitmap")
+        }
+        bits = rawBits.assumingMemoryBound(to: UInt8.self)
+    }
+
+    deinit {
+        free(bits)
+    }
+}
+
 public class ProgramCoverageEvaluator: ComponentBase, ProgramEvaluator {
     /// Counts the number of instances. Used to create unique shared memory regions in every instance.
     private static let instances = Atomic<Int>(0)
@@ -112,6 +141,26 @@ public class ProgramCoverageEvaluator: ComponentBase, ProgramEvaluator {
     /// Context for the C library.
     private var context = libcoverage.cov_context()
     private var isShutDown = false
+
+    /// If set, this evaluator shares the edges it found with all other evaluators using the same bitmap:
+    /// - `evaluate` doesn't report edges that another evaluator has already found. These are still
+    ///   marked as found in this evaluator, so they are reported at most once.
+    /// - `finalizeAspects` marks edges as found in the shared bitmap. If several evaluators find the
+    ///   same edge at the same time, only the first one to finalize it keeps it.
+    /// This is used by the import workers of a parallel corpus import, so that a program whose edges
+    /// were already found by another import worker is rejected, like in a sequential import.
+    ///
+    /// The bitmap must be set before this evaluator evaluates its first execution, or while its
+    /// fuzzer is idle on its queue, i.e. not in between the evaluation of an execution and the
+    /// finalization of its aspects. The evaluator only shares the edges that it finalizes from then
+    /// on, not the ones it found before.
+    ///
+    /// The bitmap is independent of the state of this evaluator: `resetState()` and
+    /// `importState(_:)` neither clear nor populate it, and the edges that other evaluators found
+    /// aren't part of `exportState()`, unless this evaluator has also observed them. Likewise, the
+    /// number of found edges, and with it `currentScore`, counts the edges that this evaluator has
+    /// observed itself, which includes edges that were claimed by other evaluators.
+    public var sharedCoverage: SharedCoverageBitmap? = nil
 
     public init(runner: ScriptRunner) {
         // In order to keep clean abstractions, any corpus scheduler requiring edge counting
@@ -273,6 +322,15 @@ public class ProgramCoverageEvaluator: ComponentBase, ProgramEvaluator {
         }
 
         if result == 1 {
+            if let sharedCoverage {
+                // Edges that were already found by another evaluator aren't new.
+                newEdgeSet.count = libcoverage.cov_filter_shared_edges(
+                    sharedCoverage.bits, newEdgeSet.edge_indices, newEdgeSet.count)
+                if newEdgeSet.count == 0 {
+                    free(newEdgeSet.edge_indices)
+                    return nil
+                }
+            }
             return CovEdgeSet(edges: newEdgeSet.edge_indices, numEdges: newEdgeSet.count)
         } else {
             assert(newEdgeSet.edge_indices == nil && newEdgeSet.count == 0)
@@ -352,6 +410,19 @@ public class ProgramCoverageEvaluator: ComponentBase, ProgramEvaluator {
         intersectedCovEdgeSet.setEdges(intersectedEdgeSet)
 
         return intersectedCovEdgeSet
+    }
+
+    public func finalizeAspects(_ aspects: ProgramAspects) -> ProgramAspects? {
+        guard let sharedCoverage, let edgeSet = aspects as? CovEdgeSet else { return aspects }
+
+        // Claim the edges in the shared bitmap. Edges are only claimed here, once they are known to be
+        // triggered deterministically, as they could otherwise get lost: another evaluator would skip
+        // an edge that was claimed but then discarded again by this one.
+        let numClaimedEdges = libcoverage.cov_claim_shared_edges(
+            sharedCoverage.bits, edgeSet.edges, edgeSet.count)
+        guard numClaimedEdges > 0 else { return nil }
+        edgeSet.keepFirst(numClaimedEdges)
+        return edgeSet
     }
 
     /// The header of a coverage state as serialized by exportState().

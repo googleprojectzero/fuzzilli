@@ -1023,6 +1023,22 @@ public class Fuzzer {
             currentCorpusImportJob.recordConvergencePattern(pattern)
         }
 
+        // The deterministic aspects may no longer be new, if the evaluator shares its state with other
+        // instances that found them in the meantime. In that case, the program isn't interesting.
+        //
+        // Note that losing such a race skews the telemetry slightly, depending on when it is lost.
+        // If the other instance finalizes all remaining aspects during the determinism check above,
+        // the intersection is nil, which is indistinguishable from a non-deterministic program: the
+        // AspectIntersectionNil event is dispatched and the convergence pattern (if tracked) ends
+        // with "0". If the race is only lost here, the event isn't dispatched and the pattern of a
+        // converged program is already recorded. Both cases are rare, only occur with shared
+        // evaluator state (i.e. on the import workers of a parallel corpus import) and the program
+        // is correctly counted as not interesting either way, so this is accepted.
+        guard let finalAspects = evaluator.finalizeAspects(aspects) else {
+            return false
+        }
+        aspects = finalAspects
+
         if origin == .local {
             iterationOfLastInterestingSample = iterations
         }

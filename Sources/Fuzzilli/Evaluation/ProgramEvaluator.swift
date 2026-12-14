@@ -44,6 +44,21 @@ public protocol ProgramEvaluator: Component {
     func computeAspectIntersection(of program: Program, with aspects: ProgramAspects)
         -> ProgramAspects?
 
+    /// Finalizes the aspects of a program that are triggered deterministically, before the program is
+    /// added to the corpus.
+    ///
+    /// Returns the aspects that the program finally has, which are equivalent to, or a subset of, the
+    /// given aspects, or nil if none are left, in which case the program isn't interesting after all.
+    /// This is the case if the aspects were found by another instance in the meantime, with which this
+    /// evaluator shares its state. By default, the aspects are final as they are.
+    func finalizeAspects(_ aspects: ProgramAspects) -> ProgramAspects?
+
     /// Resets the internal state
     func resetState()
+}
+
+extension ProgramEvaluator {
+    public func finalizeAspects(_ aspects: ProgramAspects) -> ProgramAspects? {
+        return aspects
+    }
 }

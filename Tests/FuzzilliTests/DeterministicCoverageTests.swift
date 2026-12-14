@@ -29,15 +29,27 @@ import Testing
         /// Edges hit by the next runs. Once empty, runs hit `defaultEdges`.
         var edgeRuns: [[UInt32]] = []
         var defaultEdges: [UInt32] = []
+        /// Scripts that contain one of these markers additionally hit the edges of that marker.
+        var edgesOfMarker: [String: [UInt32]] = [:]
         /// If set, scripts that do not contain this text hit no edges.
         var requiredText: String? = nil
+        /// The number of edges of the simulated engine. Must be set before the first run.
+        var numEdges: UInt32 = 1000
+        /// The duration of each run.
+        var delay: TimeInterval = 0
 
         func setEnvironmentVariable(_ key: String, to value: String) {}
 
         func run(_ script: String, withTimeout timeout: UInt32) -> Execution {
             let shmem = sharedMemory!
-            shmem.storeBytes(of: UInt32(1000), as: UInt32.self)  // num_edges
+            if delay > 0 {
+                Thread.sleep(forTimeInterval: delay)
+            }
+            shmem.storeBytes(of: numEdges, as: UInt32.self)
             var edges = edgeRuns.isEmpty ? defaultEdges : edgeRuns.removeFirst()
+            for (marker, markerEdges) in edgesOfMarker where script.contains(marker) {
+                edges += markerEdges
+            }
             if let requiredText, !script.contains(requiredText) {
                 edges = []
             }

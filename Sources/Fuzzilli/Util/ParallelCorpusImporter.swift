@@ -24,6 +24,10 @@ import Foundation
 /// (which completes its corpus import) as well as their final statistics, and the import workers are
 /// shut down.
 ///
+/// The import workers share the edges they found (see `SharedCoverageBitmap`), so that a program is
+/// only imported if it triggers edges that no other import worker has found yet, like in a sequential
+/// import.
+///
 /// The parent itself doesn't import any programs: it must be initialized, but must not be started
 /// before the parallel import is complete.
 ///
@@ -51,6 +55,9 @@ public class ParallelCorpusImporter {
     private let numWorkers: Int
     private let makeWorker: WorkerFactory
     private let logger = Logger(withLabel: "ParallelCorpusImporter")
+
+    /// The edges found by all import workers.
+    private let sharedCoverage = SharedCoverageBitmap()
 
     /// Serializes the access to `workers` and `exportedStates`.
     private let lock = DispatchQueue(label: "fuzzilli.parallel-corpus-importer")
@@ -231,6 +238,9 @@ public class ParallelCorpusImporter {
             worker.shutdown(reason: .finished)
             return false
         }
+        // Without sharing the found edges, every import worker would import (and check for determinism)
+        // the first program that triggers an edge, even if other import workers have already found it.
+        (worker.evaluator as? ProgramCoverageEvaluator)?.sharedCoverage = sharedCoverage
         // The worker is a child node of the parent's Statistics module for the duration of the import.
         // This is enqueued on the parent's queue before any of the worker's statistics.
         parent.async { parent.dispatchEvent(parent.events.ChildNodeConnected, data: workerId) }
