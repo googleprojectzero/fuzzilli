@@ -183,7 +183,7 @@ struct AnalyzerTests {
                 cls.addInstanceMethod("m", with: .parameters(n: 2)) { _ in
                     #expect(b.context == [.javascript, .subroutine, .method, .classMethod])
                     b.buildAsyncFunction(with: .parameters(n: 2)) { _ in
-                        #expect(b.context == [.javascript, .subroutine, .async])
+                        #expect(b.context == [.javascript, .subroutine, .async, .classMethod])
                     }
                     #expect(b.context == [.javascript, .subroutine, .method, .classMethod])
                 }

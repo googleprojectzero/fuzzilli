@@ -750,6 +750,31 @@ final class ClassAddComputedProperty: JsOperation {
     }
 }
 
+// Like ClassAddComputedProperty, but the key is computed by the code inside this block, i.e. inside the class scope.
+final class BeginClassComputedPropertyKey: JsOperation {
+    override var opcode: Opcode { .beginClassComputedPropertyKey(self) }
+
+    var hasValue: Bool {
+        return numInputs == 1
+    }
+    let isStatic: Bool
+
+    init(hasValue: Bool, isStatic: Bool) {
+        self.isStatic = isStatic
+        super.init(
+            numInputs: hasValue ? 1 : 0, attributes: .isBlockStart,
+            requiredContext: .classDefinition, contextOpened: [.javascript, .classMethod])
+    }
+}
+
+final class EndClassComputedPropertyKey: JsOperation {
+    override var opcode: Opcode { .endClassComputedPropertyKey(self) }
+
+    init() {
+        super.init(numInputs: 1, attributes: .isBlockEnd)
+    }
+}
+
 final class BeginClassMethod: BeginAnySubroutine {
     override var opcode: Opcode { .beginClassMethod(self) }
 

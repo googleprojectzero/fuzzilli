@@ -777,6 +777,8 @@ public class OperationMutator: BaseInstructionMutator {
             .classAddComputedProperty(_),
             .beginClassStaticInitializer(_),
             .endClassStaticInitializer(_),
+            .beginClassComputedPropertyKey(_),
+            .endClassComputedPropertyKey(_),
             .classAddPrivateProperty(_),
             .beginClassPrivateMethod(_),
             .endClassPrivateMethod(_),

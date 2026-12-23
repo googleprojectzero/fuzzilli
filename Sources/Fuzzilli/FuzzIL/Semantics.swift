@@ -161,6 +161,8 @@ extension Operation {
             return endOp is EndClassComputedSetter
         case .beginClassStaticInitializer:
             return endOp is EndClassStaticInitializer
+        case .beginClassComputedPropertyKey:
+            return endOp is EndClassComputedPropertyKey
         case .beginClassPrivateMethod:
             return endOp is EndClassPrivateMethod
         case .beginClassPrivateGetter:

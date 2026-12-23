@@ -92,6 +92,17 @@ public class JavaScriptLifter: Lifter {
     }
     private var functionLiftingStack = Stack<FunctionLiftingState>()
 
+    struct ClassComputedPropertyKey {
+        let blockDepth: Int
+        let isStatic: Bool
+        let value: String?
+        let containsYield: Bool
+        let containsAwait: Bool
+    }
+    private var classComputedPropertyKeyStack = Stack<ClassComputedPropertyKey>()
+
+    private var functionExpressionStack = Stack<(outputVariable: Variable, header: String)?>()
+
     // Mapping from the Variable which holds the module (output of EndBundleModule) to the module name.
     private var moduleNames: [Variable: String] = [:]
 
@@ -233,6 +244,20 @@ public class JavaScriptLifter: Lifter {
         func bindVariableToThis(_ v: Variable) {
             // Assignments to |this| are syntax errors, so we use assign() here (instead of declare()) which will make sure to emit a local variable if the FuzzIL variable is ever reassigned.
             w.assign(Identifier.new("this"), to: v)
+        }
+
+        func shouldLiftAsFunctionExpression(_ instr: Instruction) -> Bool {
+            guard !classComputedPropertyKeyStack.isEmpty,
+                classComputedPropertyKeyStack.top.blockDepth == activeBlocks.count - 1
+            else {
+                return false
+            }
+            guard let endIndex = blockEndIndices[instr.index] else {
+                fatalError("Block analysis failed")
+            }
+            return !isUsedInBlock(
+                variable: instr.output, blockStart: instr.index, blockEnd: endIndex,
+                analyzer: analyzer)
         }
 
         for instr in program.code {
@@ -644,6 +669,64 @@ public class JavaScriptLifter: Lifter {
                 w.leaveCurrentBlock()
                 w.emit("}")
 
+            case .beginClassComputedPropertyKey(let op):
+                guard let endIndex = blockEndIndices[instr.index] else {
+                    fatalError("Block analysis failed")
+                }
+                var containsYield = false
+                var containsAwait = false
+                var nestedBlocksOpeningSubroutines = Stack<Bool>()
+                var subroutineDepth = 0
+                for nested in program.code[(instr.index + 1)..<endIndex] {
+                    if nested.isBlockEnd && nestedBlocksOpeningSubroutines.pop() {
+                        subroutineDepth -= 1
+                    }
+                    if subroutineDepth == 0 {
+                        containsYield =
+                            containsYield || nested.op.requiredContext.contains(.generatorFunction)
+                        containsAwait = containsAwait || nested.op.requiredContext.contains(.async)
+                    }
+                    if nested.isBlockStart {
+                        let opensSubroutine = nested.op.contextOpened.contains(.subroutine)
+                        nestedBlocksOpeningSubroutines.push(opensSubroutine)
+                        subroutineDepth += opensSubroutine ? 1 : 0
+                    }
+                }
+                classComputedPropertyKeyStack.push(
+                    ClassComputedPropertyKey(
+                        blockDepth: activeBlocks.count, isStatic: op.isStatic,
+                        value: op.hasValue ? input(0).text : nil, containsYield: containsYield,
+                        containsAwait: containsAwait))
+                handleBeginSingleExpressionContext(with: &w, initialIndentionLevel: 2)
+
+            case .endClassComputedPropertyKey:
+                let field = classComputedPropertyKeyStack.pop()
+                var KEY: String
+                if !w.isCurrentTemporaryBufferEmpty && (field.containsYield || field.containsAwait) {
+                    w.emitPendingExpressions()
+                    w.emit("return \(input(0));")
+                    let CODE = w.popTemporaryOutputBuffer()
+                    if field.containsYield {
+                        let ASYNC = field.containsAwait ? "async " : ""
+                        KEY = "yield* (\(ASYNC)function* () {\n\(CODE)    }).call(this)"
+                    } else {
+                        KEY = "await (async () => {\n\(CODE)    })()"
+                    }
+                } else {
+                    let isCommaExpression =
+                        w.isCurrentTemporaryBufferEmpty && w.numPendingExpressions > 0
+                    KEY = handleEndSingleExpressionContext(result: input(0), with: &w)
+                    if isCommaExpression {
+                        KEY = "(\(KEY))"
+                    }
+                }
+                let staticStr = field.isStatic ? "static " : ""
+                if let VALUE = field.value {
+                    w.emit("\(staticStr)[\(KEY)] = \(VALUE);")
+                } else {
+                    w.emit("\(staticStr)[\(KEY)];")
+                }
+
             case .beginClassMethod(let op):
                 let vars = w.declareAll(instr.innerOutputs.dropFirst(), usePrefix: "a")
                 var defaultValues = [String?](repeating: nil, count: op.parameters.count)
@@ -951,7 +1034,9 @@ public class JavaScriptLifter: Lifter {
             case .beginPlainFunction,
                 .beginWorkerFunction:
                 liftFunctionDefinitionBegin(
-                    instr, keyword: "function", withInputs: inputs, using: &w)
+                    instr, keyword: "function", withInputs: inputs, using: &w,
+                    asExpression: instr.op is BeginPlainFunction
+                        && shouldLiftAsFunctionExpression(instr))
 
             case .beginArrowFunction(let op):
                 guard let endIndex = blockEndIndices[instr.index] else {
@@ -963,11 +1048,13 @@ public class JavaScriptLifter: Lifter {
 
             case .beginGeneratorFunction:
                 liftFunctionDefinitionBegin(
-                    instr, keyword: "function*", withInputs: inputs, using: &w)
+                    instr, keyword: "function*", withInputs: inputs, using: &w,
+                    asExpression: shouldLiftAsFunctionExpression(instr))
 
             case .beginAsyncFunction:
                 liftFunctionDefinitionBegin(
-                    instr, keyword: "async function", withInputs: inputs, using: &w)
+                    instr, keyword: "async function", withInputs: inputs, using: &w,
+                    asExpression: shouldLiftAsFunctionExpression(instr))
 
             case .beginAsyncArrowFunction(let op):
                 guard let endIndex = blockEndIndices[instr.index] else {
@@ -979,7 +1066,8 @@ public class JavaScriptLifter: Lifter {
 
             case .beginAsyncGeneratorFunction:
                 liftFunctionDefinitionBegin(
-                    instr, keyword: "async function*", withInputs: inputs, using: &w)
+                    instr, keyword: "async function*", withInputs: inputs, using: &w,
+                    asExpression: shouldLiftAsFunctionExpression(instr))
 
             case .endArrowFunction(_),
                 .endAsyncArrowFunction:
@@ -1020,8 +1108,7 @@ public class JavaScriptLifter: Lifter {
                 .endGeneratorFunction(_),
                 .endAsyncFunction(_),
                 .endAsyncGeneratorFunction:
-                w.leaveCurrentBlock()
-                w.emit("}")
+                liftFunctionDefinitionEnd(using: &w)
 
             case .beginConstructor(let op):
                 // Make the constructor name uppercased so that the difference to a plain function is visible, but also so that the heuristics to determine which functions are constructors in the ExplorationMutator work correctly.
@@ -2351,15 +2438,18 @@ public class JavaScriptLifter: Lifter {
 
     private func liftFunctionDefinitionBegin(
         _ instr: Instruction, keyword FUNCTION: String, withInputs inputs: [Expression],
-        using w: inout JavaScriptWriter
+        using w: inout JavaScriptWriter, asExpression: Bool = false
     ) {
         // Function are lifted as `function f3(a4, a5, a6) { ...`.
         // This will produce functions with a recognizable .name property, which the JavaScriptExploreLifting code makes use of (see shouldTreatAsConstructor).
         guard let op = instr.op as? BeginAnyFunction else {
             fatalError("Invalid operation passed to liftFunctionDefinitionBegin")
         }
+        let sourceName = (instr.op as? BeginAnyNamedFunction)?.functionName
         let NAME: String
-        if let sourceName = (instr.op as? BeginAnyNamedFunction)?.functionName {
+        if asExpression {
+            NAME = sourceName ?? w.uniqueName("f\(instr.output.number)")
+        } else if let sourceName {
             NAME = w.declare(instr.output, sourceName: sourceName)
         } else {
             NAME = w.declare(instr.output, as: "f\(instr.output.number)")
@@ -2372,8 +2462,28 @@ public class JavaScriptLifter: Lifter {
         }
 
         let PARAMS = liftParameters(op.parameters, as: vars, defaultValues: defaultValues)
-        w.emit("\(FUNCTION) \(NAME)(\(PARAMS)) {")
-        w.enterNewBlock()
+        if asExpression {
+            functionExpressionStack.push(
+                (outputVariable: instr.output, header: "\(FUNCTION) \(NAME)(\(PARAMS))"))
+            w.emitPendingExpressions()
+            w.pushTemporaryOutputBuffer(initialIndentionLevel: 1)
+        } else {
+            functionExpressionStack.push(nil)
+            w.emit("\(FUNCTION) \(NAME)(\(PARAMS)) {")
+            w.enterNewBlock()
+        }
+    }
+
+    private func liftFunctionDefinitionEnd(using w: inout JavaScriptWriter) {
+        if let function = functionExpressionStack.pop() {
+            w.emitPendingExpressions()
+            let BODY = w.popTemporaryOutputBuffer()
+            let expr = FunctionExpression.new("\(function.header) {\n\(BODY)}")
+            w.assign(expr, to: function.outputVariable)
+        } else {
+            w.leaveCurrentBlock()
+            w.emit("}")
+        }
     }
 
     private func liftArrowFunctionDefinitionBegin(

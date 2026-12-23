@@ -51,6 +51,9 @@ public let AssignmentExpression = ExpressionType(
     precedence: 3, associativity: .right, characteristic: .effectful)
 public let ArrowFunctionExpression = ExpressionType(
     precedence: 3, associativity: .right, characteristic: .effectful)
+// Artificially low precedence (like arrow functions) to get parenthesized when called: `(function f() {})()`.
+public let FunctionExpression = ExpressionType(
+    precedence: 3, associativity: .right, characteristic: .effectful)
 public let YieldExpression = ExpressionType(
     precedence: 2, associativity: .right, characteristic: .effectful)
 public let SpreadExpression = ExpressionType(precedence: 2, characteristic: .effectful)

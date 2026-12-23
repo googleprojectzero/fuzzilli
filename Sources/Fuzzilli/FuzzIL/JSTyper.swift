@@ -1696,6 +1696,8 @@ public struct JSTyper: Analyzer {
             .endClassDefinition,
             .beginClassStaticInitializer,
             .endClassStaticInitializer,
+            .beginClassComputedPropertyKey,
+            .endClassComputedPropertyKey,
             .beginWasmModule,
             .endWasmModule,
             .beginBundleScript,

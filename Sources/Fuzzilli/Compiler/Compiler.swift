@@ -96,11 +96,35 @@ public class JavaScriptCompiler {
         _ name: String, superClass: ExpressionNode?, fields: [ClassFieldNode], isExpression: Bool
     ) throws -> Variable {
         try checkCapacity()
+
+        // To preserve the evaluation order, only field keys after the last computed method key are computed in the class.
+        func isComputed(_ key: Compiler_Protobuf_PropertyKey) -> Bool {
+            if case .expression = key.body { return true }
+            return false
+        }
+        let lastHoistedComputedKeyIndex =
+            fields.lastIndex(where: {
+                switch $0.field {
+                case .method(let method): return isComputed(method.key)
+                case .getter(let getter): return isComputed(getter.key)
+                case .setter(let setter): return isComputed(setter.key)
+                default: return false
+                }
+            }) ?? -1
+        func hasKeyComputedInClassBody(_ fieldIndex: Int) -> Bool {
+            guard fieldIndex > lastHoistedComputedKeyIndex,
+                case .property(let property) = fields[fieldIndex].field
+            else {
+                return false
+            }
+            return isComputed(property.key)
+        }
+
         // The expressions for property values, computed properties and method default parameters need to be emitted before the class declaration is opened.
         var propertyValues = [Variable]()
         var computedKeys = [Variable]()
         var defaultValuesPerSubroutine = [[Variable]]()
-        for field in fields {
+        for (fieldIndex, field) in fields.enumerated() {
             guard let field = field.field else {
                 throw CompilerError.invalidNodeError("missing concrete field in class declaration")
             }
@@ -127,7 +151,9 @@ public class JavaScriptCompiler {
                 key = nil
             }
 
-            if let key, case .expression(let expression) = key.body {
+            if let key, case .expression(let expression) = key.body,
+                !hasKeyComputedInClassBody(fieldIndex)
+            {
                 computedKeys.append(try compileExpression(expression))
             }
         }
@@ -150,11 +176,25 @@ public class JavaScriptCompiler {
             map(name, to: classDecl.output)
         }
 
-        for field in fields {
+        for (fieldIndex, field) in fields.enumerated() {
             switch field.field! {
             case .property(let property):
                 guard let key = property.key.body else {
                     throw CompilerError.invalidNodeError("Missing key in class property")
+                }
+
+                if hasKeyComputedInClassBody(fieldIndex), case .expression(let expression) = key {
+                    let value = property.hasValue ? [propertyValues.removeLast()] : []
+                    emit(
+                        BeginClassComputedPropertyKey(
+                            hasValue: property.hasValue, isStatic: property.isStatic),
+                        withInputs: value)
+                    var computedKey: Variable? = nil
+                    try enterNewScope {
+                        computedKey = try compileExpression(expression)
+                    }
+                    emit(EndClassComputedPropertyKey(), withInputs: [computedKey!])
+                    continue
                 }
 
                 let op: Operation

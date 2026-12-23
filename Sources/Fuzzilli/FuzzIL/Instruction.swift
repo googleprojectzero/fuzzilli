@@ -763,6 +763,14 @@ extension Instruction: ProtobufConvertible {
                 $0.beginClassStaticInitializer = Fuzzilli_Protobuf_BeginClassStaticInitializer()
             case .endClassStaticInitializer:
                 $0.endClassStaticInitializer = Fuzzilli_Protobuf_EndClassStaticInitializer()
+            case .beginClassComputedPropertyKey(let op):
+                $0.beginClassComputedPropertyKey = Fuzzilli_Protobuf_BeginClassComputedPropertyKey
+                    .with {
+                        $0.hasValue_p = op.hasValue
+                        $0.isStatic = op.isStatic
+                    }
+            case .endClassComputedPropertyKey:
+                $0.endClassComputedPropertyKey = Fuzzilli_Protobuf_EndClassComputedPropertyKey()
             case .classAddPrivateProperty(let op):
                 $0.classAddPrivateProperty = Fuzzilli_Protobuf_ClassAddPrivateProperty.with {
                     $0.propertyName = op.propertyName
@@ -2349,6 +2357,10 @@ extension Instruction: ProtobufConvertible {
             op = BeginClassStaticInitializer()
         case .endClassStaticInitializer:
             op = EndClassStaticInitializer()
+        case .beginClassComputedPropertyKey(let p):
+            op = BeginClassComputedPropertyKey(hasValue: p.hasValue_p, isStatic: p.isStatic)
+        case .endClassComputedPropertyKey:
+            op = EndClassComputedPropertyKey()
         case .classAddPrivateProperty(let p):
             op = ClassAddPrivateProperty(
                 propertyName: p.propertyName, hasValue: p.hasValue_p, isStatic: p.isStatic)

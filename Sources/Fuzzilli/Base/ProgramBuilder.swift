@@ -8325,6 +8325,9 @@ public class ProgramBuilder {
             } else {
                 activeClassDefinitions.top.instanceComputedProperties.append(instr.input(0))
             }
+        case .beginClassComputedPropertyKey,
+            .endClassComputedPropertyKey:
+            break
         case .beginClassMethod(let op):
             if op.isStatic {
                 activeClassDefinitions.top.staticMethods.append(op.methodName)
